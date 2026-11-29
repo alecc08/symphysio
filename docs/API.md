@@ -114,10 +114,13 @@ typo that would silently shift someone's days.
 | `GET` | `/catalog/{kind}/suggestions` | preset ideas the user does not already have, shaped as that kind's create body |
 | `GET` | `/catalog/profiles` | **public** (sign-up has no session yet): `[{key, label, blurb, counts, windows, default_window}]`, windows sorted smallest first. Names and counts only, never account data |
 | `POST` | `/catalog/{kind}` | create → `201` |
-| `PATCH` | `/catalog/{kind}/{id}` | rename / dose / `is_archived` / `sort_order` |
+| `PATCH` | `/catalog/{kind}/{id}` | rename / dose / `is_archived` / `sort_order`; a symptom also takes `default_duration_min` — its usual episode length in minutes, what a tap writes when nobody says a length (`null` = no opinion, so the product's 4 h applies) |
 | `POST` | `/catalog/{kind}/reorder` | `{ids: […]}` — full permutation of visible rows |
+| `GET` | `/catalog/quick-add` | the one-tap bar in tap order: `[{id, event_type, definition_id, position, severity, duration_min, definition_name, definition_archived}]`. An archived preset stays in the list, flagged, so un-archiving brings its button back |
+| `PUT` | `/catalog/quick-add` | `{items: [{event_type, definition_id, severity?, duration_min?}, …]}` — **replaces the whole bar**; position is the array index, so an add, a removal and a reorder are all one call. At most 12 buttons (`QUICK_ADD_LIMIT`), one button per preset. `severity`/`duration_min` are accepted only on a symptom button → `422`; unknown `definition_id` → `404`; archived preset → `409`. Every button is validated before anything is deleted, so a rejected bar leaves the old one intact |
 | `POST` | `/logs/exercises` | `{exercise_id, occurred_at_utc?, tz_offset_min, sets_done?, reps_done?, duration_sec?, effort_rpe?, pain_during?, note?}` → `201`. `sets_done: 0` is a *skipped* session: it counts for adherence and is never an exposure |
-| `POST` | `/logs/symptoms` | `{symptom_id, severity, severity_default?, duration_min?, body_region?, …}` → `201`. `severity_default: true` means the number was the drawer's 5, not an answer; editing the row clears it |
+| `POST` | `/logs/symptoms` | `{symptom_id, severity, severity_default?, duration_min?, duration_default?, body_region?, …}` → `201`. `severity_default: true` means the number was the drawer's 5, not an answer; editing the row clears it. A symptom log is an **interval**: `duration_min` says how long it runs, and when it is omitted the preset's `default_duration_min` (else 4 h) is written and marked `duration_default`. The response carries an `episode` block — the merged span this tap joined: `{started_at_utc, ends_at_utc, duration_min, logs, duration_assumed, continuing, continued_logs}`. Re-tapping a symptom that is already running **extends the same episode**; rows stay separate rows, episodes are merged at read time |
+| `GET` | `/logs/symptoms/active` | the episodes still open at `now` (or `?at=<epoch>`): `[{symptom_id, name, started_at_utc, ends_at_utc, minutes_left, logs, duration_assumed}]`, soonest-ending first. This is how the Log screen says "still hurting · until 18:00" instead of treating every tap as new |
 | `POST` | `/logs/contexts` | `{context_id, intensity?, …}` → `201` |
 | `GET` | `/timeline` | merged feed, keyset paged. Deliberately does **not** include plan events — see the note under `/plan-events` |
 | `PATCH` | `/logs/{event_type}/{id}` | partial edit; same row, same id |
@@ -126,12 +129,12 @@ typo that would silently shift someone's days.
 | `POST` | `/plan-events` | `{kind, text, occurred_at_utc?, tz_offset_min}` → `201` |
 | `PATCH` | `/plan-events/{id}` | partial edit |
 | `DELETE` | `/plan-events/{id}` | → `204` |
-| `GET` | `/analytics/summary` | `{days}` → totals (with `severity_defaults`), gap-filled `daily` (one point per day, `logged` flag, `exercises_skipped`), `adherence` in whole weeks, `coverage`, top presets, streak |
-| `GET` | `/analytics/associations` | `{days, window?, exposure?}` → “what follows a session?”. `window` must be a label the account's profile offers (`422` otherwise) — free-form windows are how you fish a pattern out of noise. Returns `findings` (counts + matched baseline + one fixed verdict word), `gates` (why refused pairs were refused), `pairs_examined`, `coverage` |
-| `GET` | `/analytics/symptoms/{definition_id}` | `{days, baseline_days?}` → one symptom against its own first `baseline_days` in the range, with `adherence` beside it. Never a population norm, never another user |
+| `GET` | `/analytics/summary` | `{days}` → totals (with `severity_defaults`, `symptom_episodes`, `symptom_minutes`, `duration_assumed`), gap-filled `daily` (one point per day, `logged` flag, `exercises_skipped`, `symptom_episodes`, `symptom_minutes`, `duration_assumed`), `adherence` in whole weeks, `coverage`, top presets, streak |
+| `GET` | `/analytics/associations` | `{days, window?, exposure?}` → “what follows a session?”. `window` must be a label the account's profile offers (`422` otherwise) — free-form windows are how you fish a pattern out of noise. Returns `findings` (counts + matched baseline + one fixed verdict word, plus `window_logs` and `already_active_sessions`), `gates` (why refused pairs were refused), `pairs_examined`, `symptom_logs` and `episode_count`, `coverage` |
+| `GET` | `/analytics/symptoms/{definition_id}` | `{days, baseline_days?}` → one symptom against its own first `baseline_days` in the range, with `adherence` beside it. `baseline`/`recent` carry `episodes_per_day` and `minutes_per_day`; `severity` is `{value, label, logs, defaults}` — the headline severity and what the card may call it, decided once server-side. Never a population norm, never another user |
 | `GET` | `/analytics/time-of-day` | `{days, event_type}` → 24 buckets in the user's local clock. Descriptive only: it claims no causation |
-| `GET` | `/export/csv` | flat time series, `Content-Disposition: attachment`. Includes plan events (mapped to `category`/`note`) and the `severity_default` column. The **header row** is in the request's language and the file starts with a UTF-8 BOM, so Excel opens it with the accents intact; every *value* stays the English token |
-| `GET` | `/export/json` | definitions + logs + timeline + `plan_events`, `schema_version: 2` |
+| `GET` | `/export/csv` | flat time series, `Content-Disposition: attachment`. Includes plan events (mapped to `category`/`note`) and the `severity_default` and `duration_default` columns — a physio opening the file has to be able to tell a tapped length from the app's guess. The **header row** is in the request's language and the file starts with a UTF-8 BOM, so Excel opens it with the accents intact; every *value* stays the English token |
+| `GET` | `/export/json` | definitions + logs + timeline + `plan_events` + `quick_add`, `schema_version: 3` (2 = plan events and `severity_default`; 3 = symptom episodes and the one-tap bar). The bar is part of the account: an export that dropped it would turn one tap back into two on restore |
 | `GET` | `/healthz` | liveness, no auth |
 
 `event_type` ∈ `exercise | symptom | context`.
@@ -224,6 +227,30 @@ the picker while their logs stay queryable. Names are unique per user
 - Exercise dose falls back to the definition's defaults when the body omits
   `sets_done`/`reps_done`/`duration_sec`.
 - Symptom `severity` is 1–10 and required; `pain_during` is 0–10.
+
+### A symptom log is an interval
+
+Every symptom row carries `duration_min`: the span it claims, from
+`occurred_at_utc` to `occurred_at_utc + duration_min`. Nobody is forced to
+measure it — the honest rule is that the row then **says** the length was
+assumed:
+
+| Where the length came from | `duration_min` | `duration_default` |
+| --- | --- | --- |
+| Tapped in the drawer, or sent by a quick-add button that carries one | that number | `0` |
+| Nothing picked, symptom's `default_duration_min` used | that number | `1` |
+| Nothing picked, symptom has no usual length | `240` (`DEFAULT_EPISODE_MINUTES`) | `1` |
+| `duration_min: 0` explicitly | `0` — a point, never "still hurting" | `0` |
+
+**Episodes are computed, never stored.** Overlapping intervals for the same
+symptom merge into one episode at read time, so re-tapping a symptom that is
+already running extends it instead of starting a second one, and "16 flares from
+32 taps" is a claim the maths can back up. The consequence the analytics have to
+respect: `symptoms` counts rows, `symptom_episodes` counts flares,
+`symptom_minutes` sums the merged spans clipped at local midnight, and
+`duration_assumed` counts the rows whose length was the app's guess. A `PATCH`
+that sends `duration_min` clears the flag — an edited length is a length
+somebody gave.
 
 ### Timeline paging
 

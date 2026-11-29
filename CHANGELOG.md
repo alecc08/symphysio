@@ -8,6 +8,73 @@ The version of record is the [`VERSION`](VERSION) file — see
 [docs/RELEASES.md](docs/RELEASES.md) for how a release is cut and what the
 numbers mean here.
 
+## [Unreleased]
+
+A symptom entry stopped being a moment and became a span, and the everyday entry
+got down to one tap. Both come with the same disclosure the app already makes
+about default severities: a length the app assumed is never printed as a length
+somebody measured.
+
+### Breaking
+
+- **`schema_version` in `/export/json` is now `3`.** Readers that branch on the
+  version must handle `quick_add` and the episode columns; files written by 0.2.x
+  and 0.3.0 keep their version and are still readable.
+- **Every symptom row has a `duration_min` after migration `005`.** Existing rows
+  were backfilled to 240 minutes and stamped `duration_default = 1`. A diary
+  imported from an older backup now has spans where it used to have holes — and
+  says which of them the app guessed.
+
+### Added
+
+- **Symptom episodes.** A symptom log claims `occurred_at_utc` →
+  `occurred_at_utc + duration_min`; the preset's `default_duration_min` fills it
+  in when nobody says a length, else the product's 4 h. Re-tapping a symptom that
+  is already running **extends the same episode** instead of starting a second
+  one. Nothing is stored for episodes: overlapping intervals merge at read time
+  (`backend/app/episodes.py`), so a stored episode could never go stale.
+- **`GET /logs/symptoms/active`** — the flares still open, each with
+  `ends_at_utc`, `minutes_left` and how many taps it came from. The Log screen
+  uses it to say *"still hurting · until 18:00"* rather than treating every tap as
+  a new symptom, and the undo toast says *"hurting until 18:00"* instead of
+  "logged".
+- **The one-tap bar.** A customisable strip above the four tiles, up to **12**
+  buttons (`GET`/`PUT /catalog/quick-add`), any mix of symptom, exercise and
+  context presets. Each button carries the severity and length it writes, so one
+  tap is one entry with no drawer and no chip. Those numbers count as *chosen* —
+  they were typed once, in the editor — while a button with no length falls
+  through to the preset's usual duration and stays flagged as assumed. Archived
+  presets keep their button, flagged, so un-archiving brings it back.
+- **Flares and hours beside taps, everywhere a count is printed.** Summary totals
+  and daily points gained `symptom_episodes`, `symptom_minutes` (merged, clipped
+  at local midnight) and `duration_assumed`; the symptom trend gained
+  `episodes_per_day` / `minutes_per_day`; the association payload gained
+  `symptom_logs` / `episode_count` and, per finding, `window_logs` and
+  `already_active_sessions`. `symptoms` still counts entries: 2 taps is what a
+  person did, 1 flare over 300 minutes is what they lived through, and the card
+  says both.
+- **`severity` display on the symptom trend**: `{value, label, logs, defaults}`,
+  decided once server-side. Where most 5s were the drawer's own default, the
+  headline is the chosen-only average and the card says why — the app must not
+  measure itself and report the result as this person's typical severity.
+- **`duration_default` in the CSV** (French header `durée_présumée`), so a
+  physio opening the file can tell a tapped length from the app's guess.
+- **Usual length per symptom preset**, editable in Settings
+  (`default_duration_min`), and the symptom drawer's duration chips now show what
+  leaving them alone will claim.
+
+### Changed
+
+- **Association maths score episode onsets, not any overlapping row.** A flare
+  tapped three times inside a lag window used to be three data points; it is one.
+  Sessions taken while the symptom was *already* running are reported as
+  `already_active_sessions` instead of being quietly folded into the hit count —
+  doing the squat because the back hurts is an adaptation, not a cause, and a
+  card that hides that invites the other reading.
+- **A history edit can correct an assumed length.** `PATCH /logs/symptoms/{id}`
+  with `duration_min` clears `duration_default`: an edited length is a length
+  somebody gave.
+
 ## [0.3.0] - 2026-11-24
 
 The app speaks Québec French, and a day boundary became an account setting
