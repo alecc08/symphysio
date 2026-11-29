@@ -11,9 +11,27 @@ programme" look identical on a line, and the honest reading needs both.
 import { useEffect, useState } from "react";
 
 import { api } from "../api/client";
-import type { SymptomTrend } from "../api/types";
+import type { SeverityLabel, SymptomTrend } from "../api/types";
 import { useI18n } from "../i18n";
+import type { MessageKey } from "../i18n/en";
 import { formatNumber, formatters } from "../lib/time";
+
+/** Minutes of symptom per day, said in hours: nobody reads "240 min/day" as a day
+ *  of pain, and the card must not imply that the row count is the burden. */
+function hoursPerDay(minutesPerDay: number | null): number | null {
+  return minutesPerDay === null ? null : Math.round((minutesPerDay / 60) * 10) / 10;
+}
+
+/** Which severity the card is allowed to print, said in the card's own words.
+ *  Keyed by the server's label so a new label there is a build error here rather
+ *  than an untranslated string on a patient's screen. */
+const SEVERITY_NOTE: Record<SeverityLabel, MessageKey> = {
+  chosen: "trend.severity.chosen",
+  blended: "trend.severity.blended",
+  chosen_only: "trend.severity.chosenOnly",
+  all_assumed: "trend.severity.allAssumed",
+  none: "trend.severity.none",
+};
 
 function Compare({
   label,
@@ -98,6 +116,36 @@ export function SymptomTrendCard({ definitionId }: { definitionId: string }) {
         />
       </div>
 
+      {/* Flares and hours, not taps. Two taps about one sore back are one flare, and
+          a 20-minute twinge and a 6-hour flare are both one row: the row count alone
+          reads the diary wrong, and this card is where that gets corrected. */}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Compare
+          label={t("trend.flaresPerDay")}
+          value={data.baseline.episodes_per_day}
+          unit=""
+          tag={tag}
+        />
+        <Compare
+          label={t("trend.flaresPerDaySince")}
+          value={data.recent.episodes_per_day}
+          unit=""
+          tag={tag}
+        />
+        <Compare
+          label={t("trend.hoursPerDay")}
+          value={hoursPerDay(data.baseline.minutes_per_day)}
+          unit={t("trend.hoursUnit")}
+          tag={tag}
+        />
+        <Compare
+          label={t("trend.hoursPerDaySince")}
+          value={hoursPerDay(data.recent.minutes_per_day)}
+          unit={t("trend.hoursUnit")}
+          tag={tag}
+        />
+      </div>
+
       <p className="mt-3 text-sm text-muted">
         {t("trend.adherenceLogged", {
           withLog: data.adherence.days_with_any_log,
@@ -112,6 +160,17 @@ export function SymptomTrendCard({ definitionId }: { definitionId: string }) {
 
       {data.severity_defaults > 0 ? (
         <p className="mt-2 text-xs text-muted">{t("trend.defaultsNote", { count: data.severity_defaults })}</p>
+      ) : null}
+
+      {/* Which severity the numbers above are allowed to mean. Decided on the server,
+          printed here: when most of the 5s are the drawer's own default, the app's
+          number must not be presented as this person's typical severity. */}
+      <p className="mt-2 text-xs text-muted">{t(SEVERITY_NOTE[data.severity.label])}</p>
+
+      {data.duration_assumed > 0 ? (
+        <p className="mt-2 text-xs text-muted">
+          {t("trend.durationAssumed", { count: data.duration_assumed })}
+        </p>
       ) : null}
 
       {data.plan_events.length > 0 ? (

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { PlanEvent, TimelineItem } from "../api/types";
 import { Sheet } from "../components/Sheet";
-import { SeverityScale } from "../components/SeverityScale";
+import { SeverityScale, DurationChips } from "../components/SeverityScale";
 import { TimeChips } from "../components/TimeChips";
 import { CalendarIcon, ClockIcon, PencilIcon, TrashIcon } from "../components/icons/Ui";
 import { PhysioIcon, ReliefIcon, SymptomIcon, TriggerIcon } from "../components/icons/Tile";
@@ -14,6 +14,7 @@ import type { MessageKey } from "../i18n/en";
 import { categoryLabel, planKindLabel } from "../lib/enums";
 import { formatters } from "../lib/time";
 import { describeMetric, relativeLabel } from "../lib/timeLabels";
+import { useCatalog } from "../state/catalog";
 import { useToast } from "../state/toast";
 
 const FILTERS: { id: string; labelKey: MessageKey }[] = [
@@ -283,9 +284,20 @@ function EditSheet({
   onSaved: () => void;
 }) {
   const toast = useToast();
+  const catalog = useCatalog();
   const { t, tag } = useI18n();
   const fmt = formatters(tag);
+  /** The preset's usual length, so the chips can say what "no length chosen"
+   *  means for this symptom. A row whose preset was archived has none to show. */
+  const presetDuration = (definitionId: string) =>
+    catalog.symptoms.find((row) => row.id === definitionId)?.default_duration_min ?? null;
   const [metric, setMetric] = useState<number | null>(item.primary_metric);
+  // A symptom row's length is editable here for one reason: most of them were
+  // written before episodes existed and were backfilled with the 4 h default, and
+  // this is the only place a person can turn that assumption back into a number
+  // they actually mean. `null` means "leave it alone" — the field is simply not
+  // sent, so the stored length and its flag stay as they are.
+  const [durationMin, setDurationMin] = useState<number | null>(null);
   const [note, setNote] = useState(item.note ?? "");
   const [occurredAt, setOccurredAt] = useState(item.occurred_at_utc);
   const tone =
@@ -307,7 +319,12 @@ function EditSheet({
         occurred_at_utc: occurredAt,
         note: note.trim() ? note.trim() : null,
         ...(item.event_type === "symptom"
-          ? { severity: metric ?? item.severity }
+          ? {
+              severity: metric ?? item.severity,
+              // Only sent when a number was tapped, and the server then clears the
+              // "assumed" flag: a length edited here is a length somebody gave.
+              ...(durationMin != null ? { duration_min: durationMin } : {}),
+            }
           : item.event_type === "exercise"
             ? { effort_rpe: metric }
             : { intensity: metric }),
@@ -327,6 +344,16 @@ function EditSheet({
       onClose={onClose}
     >
       <SeverityScale value={metric} onChange={setMetric} labelKey={labelKey} />
+      {item.event_type === "symptom" ? (
+        <DurationChips
+          value={durationMin}
+          presetMin={presetDuration(item.def_id)}
+          onChange={setDurationMin}
+          noteKey={item.duration_default === 1 ? "duration.editAssumed" : "duration.editStored"}
+          noteMinutes={item.duration_min}
+          noteAssumed={item.duration_default === 1}
+        />
+      ) : null}
       <TimeChips value={occurredAt} onChange={setOccurredAt} />
       <label className="mt-4 block text-xs font-semibold text-muted" htmlFor="note">
         {t("history.note")}

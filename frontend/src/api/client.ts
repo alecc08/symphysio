@@ -3,6 +3,7 @@
 */
 
 import type {
+  ActiveSymptom,
   Associations,
   AuthResponse,
   ContextDefinition,
@@ -11,6 +12,8 @@ import type {
   PlanEvent,
   Preferences,
   Profile,
+  QuickAddDraft,
+  QuickAddItem,
   Suggestion,
   Summary,
   SymptomDefinition,
@@ -165,6 +168,11 @@ export const api = {
     ),
   reorderCatalog: (kind: CatalogKind, ids: string[]) =>
     request<{ updated: number }>(`/catalog/${kind}/reorder`, { method: "POST", body: { ids } }),
+  // The one-tap bar. The whole bar is written in one call because the editor is
+  // one sheet: adds, removals and reorders are all the same Save.
+  quickAdd: () => request<QuickAddItem[]>("/catalog/quick-add"),
+  saveQuickAdd: (items: QuickAddDraft[]) =>
+    request<{ items: QuickAddItem[] }>("/catalog/quick-add", { method: "PUT", body: { items } }),
 
   logExercise: (body: Record<string, unknown>) =>
     request<CreatedLog>("/logs/exercises", { method: "POST", body }),
@@ -176,6 +184,9 @@ export const api = {
     request<unknown>(`/logs/${type}/${id}`, { method: "PATCH", body }),
   deleteLog: (type: "exercise" | "symptom" | "context", id: string) =>
     request<void>(`/logs/${type}/${id}`, { method: "DELETE" }),
+  // Which flares are still running: the only way the Log screen can say
+  // "still hurting · until 18:00" instead of pretending every tap is new.
+  activeSymptoms: () => request<ActiveSymptom[]>("/logs/symptoms/active"),
 
   timeline: (params: {
     limit?: number;

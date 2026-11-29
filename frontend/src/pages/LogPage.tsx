@@ -1,10 +1,18 @@
-/* Home grid: four thumb-reachable tiles. Two taps to log anything. */
+/* Home: what is still running, the one-tap strip, then the four tiles.
+
+   The order is the order of frequency. A flare that is open is the one thing the
+   app knows that the entry list does not, so it is at the top; the strip holds the
+   handful of presets this person taps without looking; the tiles hold the long tail
+   and let a number be changed for this one entry.
+*/
 
 import { useEffect, useState } from "react";
 
 import { api } from "../api/client";
 import type { Summary } from "../api/types";
 import { useCatalog } from "../state/catalog";
+import { ActiveFlares } from "../components/ActiveFlares";
+import { QuickAddBar } from "../components/QuickAddBar";
 import {
   PhysioHero,
   ReliefHero,
@@ -67,12 +75,17 @@ export function LogPage() {
   const { t } = useI18n();
   const [sheet, setSheet] = useState<SheetKind | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  // Bumped on every logged entry. The flare strip reads it as a dependency: the
+  // set of flares still running changes at exactly the moment something is logged,
+  // and neither component should have to know about the other.
+  const [revision, setRevision] = useState(0);
 
   const refresh = () => {
     void api
       .summary(7)
       .then(setSummary)
       .catch(() => undefined);
+    setRevision((value) => value + 1);
   };
 
   useEffect(refresh, []);
@@ -98,6 +111,10 @@ export function LogPage() {
           </p>
         </div>
       </header>
+
+      <ActiveFlares revision={revision} />
+
+      <QuickAddBar onLogged={refresh} />
 
       <div className="grid grid-cols-2 gap-3">
         <Tile

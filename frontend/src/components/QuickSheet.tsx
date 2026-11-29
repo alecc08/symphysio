@@ -16,6 +16,7 @@ import type {
 import { categoryLabel, regionLabel } from "../lib/enums";
 import { presetBody, type PresetInput } from "../lib/presets";
 import type { Translate } from "../lib/timeLabels";
+import { durationLabel, FALLBACK_EPISODE_MINUTES } from "../lib/timeLabels";
 import { useQuickLog } from "../lib/useQuickLog";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
@@ -81,8 +82,17 @@ function doseFor(item: ExerciseDefinition, t: Translate): string {
 function subtitleFor(kind: SheetKind, item: { name: string }, t: Translate): string {
   if (kind === "physio") return doseFor(item as ExerciseDefinition, t);
   if (kind === "symptoms") {
-    const region = (item as SymptomDefinition).body_region;
-    return region ? regionLabel(region, t) : "";
+    const symptom = item as SymptomDefinition;
+    const parts: string[] = [];
+    if (symptom.body_region) parts.push(regionLabel(symptom.body_region, t));
+    // Saying what one tap will claim for length: the preset's usual span, marked
+    // with `~` because it is an assumption the row then records as such.
+    parts.push(
+      t("duration.usualFor", {
+        length: durationLabel(symptom.default_duration_min ?? FALLBACK_EPISODE_MINUTES, t, true),
+      }),
+    );
+    return parts.join(" · ");
   }
   return categoryLabel((item as ContextDefinition).category, t);
 }
@@ -245,7 +255,14 @@ export function QuickSheet({
           last={rememberedSeverity}
         />
       ) : null}
-      {kind === "symptoms" ? <DurationChips value={durationMin} onChange={setDurationMin} /> : null}
+      {kind === "symptoms" ? (
+        <DurationChips
+          value={durationMin}
+          presetMin={null}
+          onChange={setDurationMin}
+          noteKey="duration.assumedDrawer"
+        />
+      ) : null}
 
       {kind === "physio" ? (
         <div className="mt-1">

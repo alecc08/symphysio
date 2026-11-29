@@ -12,6 +12,7 @@ import type {
 import { categoryLabel, regionLabel } from "../lib/enums";
 import { presetBody, type PresetInput } from "../lib/presets";
 import type { Translate } from "../lib/timeLabels";
+import { durationLabel } from "../lib/timeLabels";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
 import { useCatalog } from "../state/catalog";
@@ -39,8 +40,46 @@ function subtitleFor(item: Definition, t: Translate): string {
   if (region) pieces.push(regionLabel(region, t));
   const category = (item as ContextDefinition).category;
   if (category) pieces.push(categoryLabel(category, t));
+  // A symptom's usual episode length, printed because a tap writes it: the row
+  // then carries that span and records that nobody chose it.
+  const usual = (item as SymptomDefinition).default_duration_min;
+  if (usual != null) pieces.push(durationLabel(usual, t, true));
   return pieces.join(" · ");
 }
+
+/** The preset's usual episode length, as a picker. Deliberately a select rather
+ *  than free text: this number is written into every entry tapped without a
+ *  length, so a typo would silently shape the whole diary. */
+function UsualLength({
+  value,
+  onPick,
+}: {
+  value: number | null;
+  onPick: (minutes: number | null) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <select
+      value={value ?? ""}
+      onChange={(event) =>
+        onPick(event.target.value === "" ? null : Number(event.target.value))
+      }
+      aria-label={t("catalog.usualLengthAria")}
+      className="rounded-lg border border-line bg-canvas px-1.5 py-2 text-xs font-semibold text-muted"
+    >
+      <option value="">{t("catalog.usualLengthNone")}</option>
+      {USUAL_LENGTHS.map((option) => (
+        <option key={option} value={option}>
+          {durationLabel(option, t, true)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The lengths offered to a preset. Coarse on purpose: this is a standing guess,
+ *  and an entry that needs a precise span gets one at logging time. */
+const USUAL_LENGTHS = [10, 30, 60, 120, 240, 480, 720, 1_440];
 
 export function CatalogManager({ kinds }: { kinds: CatalogKind[] }) {
   const catalog = useCatalog();
@@ -82,6 +121,17 @@ export function CatalogManager({ kinds }: { kinds: CatalogKind[] }) {
       await catalog.patch(kind, item.id, { name: name.trim() });
     } catch (error) {
       toast.show({ label: error instanceof ApiError ? error.message : t("catalog.renameFailed") });
+    }
+  }
+
+  /** A symptom's usual episode length: the span a tap writes when nobody says one.
+   *  `null` is not "no length" — it means this preset has no opinion, and the
+   *  product's 4 h applies. Either way the entry records the length as assumed. */
+  async function setUsualLength(item: Definition, minutes: number | null) {
+    try {
+      await catalog.patch("symptoms", item.id, { default_duration_min: minutes });
+    } catch (error) {
+      toast.show({ label: error instanceof ApiError ? error.message : t("catalog.updateFailed") });
     }
   }
 
@@ -130,6 +180,12 @@ export function CatalogManager({ kinds }: { kinds: CatalogKind[] }) {
                   }`}
                 />
                 <span className="hidden text-xs text-muted sm:block">{subtitleFor(item, t)}</span>
+                {kind === "symptoms" ? (
+                  <UsualLength
+                    value={(item as SymptomDefinition).default_duration_min}
+                    onPick={(minutes) => void setUsualLength(item, minutes)}
+                  />
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void archive(kind, item)}
