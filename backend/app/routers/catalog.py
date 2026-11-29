@@ -29,6 +29,7 @@ from ..schemas import (
     ExerciseDefinitionCreate,
     ExerciseDefinitionUpdate,
     ProfileOut,
+    QuickAddReplace,
     ReorderRequest,
     SymptomDefinitionCreate,
     SymptomDefinitionUpdate,
@@ -77,8 +78,8 @@ KINDS: dict[str, dict[str, Any]] = {
         # subqueries on purpose: the (user_id, symptom_id, occurred_at_utc DESC)
         # index from 001 makes each one a single seek, at diary-sized catalogs.
         "select_cols": (
-            "id, name, default_region AS body_region, icon_key, is_archived, sort_order,"
-            " profile_key,"
+            "id, name, default_region AS body_region, default_duration_min, icon_key,"
+            " is_archived, sort_order, profile_key,"
             " (SELECT severity FROM symptom_logs sl"
             "  WHERE sl.user_id = symptom_definitions.user_id"
             "   AND sl.symptom_id = symptom_definitions.id"
@@ -88,8 +89,15 @@ KINDS: dict[str, dict[str, Any]] = {
             "   AND sl.symptom_id = symptom_definitions.id"
             "  ORDER BY sl.occurred_at_utc DESC LIMIT 1) AS last_logged_utc"
         ),
-        "create_cols": ("name", "default_region", "icon_key", "sort_order"),
-        "update_cols": ("name", "default_region", "icon_key", "is_archived", "sort_order"),
+        "create_cols": ("name", "default_region", "default_duration_min", "icon_key", "sort_order"),
+        "update_cols": (
+            "name",
+            "default_region",
+            "default_duration_min",
+            "icon_key",
+            "is_archived",
+            "sort_order",
+        ),
         "create_model": SymptomDefinitionCreate,
         "update_model": SymptomDefinitionUpdate,
     },
@@ -378,3 +386,109 @@ async def patch_context(
 @router.post("/contexts/reorder")
 async def reorder_contexts(payload: ReorderRequest, user: AuthedUser, db: DbDep) -> dict:
     return {"updated": await _reorder(db, user["id"], KINDS["contexts"], payload.ids)}
+
+
+# -- the one-tap bar -------------------------------------------------------
+
+# What a button logs, and the table that defines it. Hard-coded: the API takes a
+# log kind from the client and must never turn it into a table name.
+BUTTON_TABLES = {"exercise": "exercises", "symptom": "symptoms", "context": "contexts"}
+
+QUICK_ADD_SELECT = (
+    "SELECT id, event_type, definition_id, position, severity, duration_min"
+    " FROM quick_add_items WHERE user_id = ? ORDER BY position, id"
+)
+QUICK_ADD_INSERT = (
+    "INSERT INTO quick_add_items (id, user_id, event_type, definition_id, position,"
+    " severity, duration_min) VALUES (?, ?, ?, ?, ?, ?, ?)"
+)
+
+
+async def _quick_add_list(db: Database, user_id: str) -> list[dict[str, Any]]:
+    """The bar as the screen needs it: each button plus the state of its preset.
+
+    A button whose preset was archived is listed *with that flag*, not dropped:
+    the row stays so un-archiving the preset brings its button back, and the
+    editor can say why that button is inert. One lookup per button, and a bar
+    holds at most `QUICK_ADD_LIMIT` of them.
+    """
+    rows = await db.rows(QUICK_ADD_SELECT, (user_id,))
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        kind = BUTTON_TABLES[str(row["event_type"])]
+        table = KINDS[kind]["table"]
+        found = await db.row(
+            f"SELECT name, is_archived FROM {table} WHERE id = ? AND user_id = ?",
+            (row["definition_id"], user_id),
+        )
+        out.append(
+            {
+                **dict(row),
+                "definition_name": found["name"] if found else None,
+                "definition_archived": bool(found["is_archived"]) if found else True,
+            }
+        )
+    return out
+
+
+@router.get("/quick-add")
+async def list_quick_add(user: AuthedUser, db: DbDep) -> list[dict[str, Any]]:
+    """The quick-add bar, in tap order."""
+    return await _quick_add_list(db, user["id"])
+
+
+@router.put("/quick-add")
+async def replace_quick_add(
+    payload: QuickAddReplace, user: AuthedUser, db: DbDep, locale: LocaleDep
+) -> dict[str, Any]:
+    """Write the whole bar in one call.
+
+    Replace-rather-than-patch is the shape the editor actually has: the person
+    adds, removes and reorders in one sheet and taps Save once. A partial API
+    would need three endpoints and still leave the ordering ambiguous.
+
+    Every button is validated before anything is written — an unknown preset, or
+    one belonging to somebody else, fails the whole call rather than quietly
+    saving a bar with a dead button on it.
+    """
+    items = payload.items
+    for item in items:
+        cfg = KINDS[BUTTON_TABLES[item.event_type]]
+        found = await db.row(
+            f"SELECT id, is_archived FROM {cfg['table']} WHERE id = ? AND user_id = ?",
+            (item.definition_id, user["id"]),
+        )
+        kind = t(f"kind.{item.event_type}", locale)
+        if found is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=t(
+                    "err.unknown_definition",
+                    locale,
+                    kind=kind,
+                    definition_id=item.definition_id,
+                ),
+            )
+        if found["is_archived"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=t("err.archived_definition", locale, kind=kind),
+            )
+    await db.execute("DELETE FROM quick_add_items WHERE user_id = ?", (user["id"],))
+    if items:
+        await db.executemany(
+            QUICK_ADD_INSERT,
+            [
+                (
+                    new_id(),
+                    user["id"],
+                    item.event_type,
+                    item.definition_id,
+                    index,
+                    item.severity,
+                    item.duration_min,
+                )
+                for index, item in enumerate(items)
+            ],
+        )
+    return {"items": await _quick_add_list(db, user["id"])}

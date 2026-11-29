@@ -126,3 +126,134 @@ def test_suggestions_post_back_unchanged(client: TestClient) -> None:
         suggestion = client.get(f"/api/v1/catalog/{kind}/suggestions").json()[0]
         created = client.post(f"/api/v1/catalog/{kind}", json=suggestion, headers=_h(client))
         assert created.status_code == 201, (kind, created.text)
+
+
+# -- the one-tap bar --------------------------------------------------------
+
+
+def _put_bar(client: TestClient, *items: dict) -> tuple[int, dict]:
+    response = client.put(
+        "/api/v1/catalog/quick-add", json={"items": list(items)}, headers=_h(client)
+    )
+    return response.status_code, response.json()
+
+
+def test_the_bar_is_empty_until_you_build_it(client: TestClient) -> None:
+    """One horizontal strip, any mix of kinds, position is the order you saved."""
+    register(client)
+    assert client.get("/api/v1/catalog/quick-add").json() == []
+
+    exercise = catalog_ids(client, "exercises")[0]
+    symptom = catalog_ids(client, "symptoms")[0]
+    context = catalog_ids(client, "contexts")[0]
+    code, body = _put_bar(
+        client,
+        {
+            "event_type": "symptom",
+            "definition_id": symptom["id"],
+            "severity": 4,
+            "duration_min": 90,
+        },
+        {"event_type": "exercise", "definition_id": exercise["id"]},
+        {"event_type": "context", "definition_id": context["id"]},
+    )
+    assert code == 200
+    items = body["items"]
+    assert [item["position"] for item in items] == [0, 1, 2]
+    assert [item["definition_name"] for item in items] == [
+        symptom["name"],
+        exercise["name"],
+        context["name"],
+    ]
+    assert items[0]["severity"] == 4 and items[0]["duration_min"] == 90
+    assert items[1]["severity"] is None and items[1]["definition_archived"] is False
+    assert client.get("/api/v1/catalog/quick-add").json() == items
+
+    # Replace, not append: an add, a remove and a reorder are all one PUT.
+    code, body = _put_bar(client, {"event_type": "context", "definition_id": context["id"]})
+    assert code == 200
+    assert [(item["event_type"], item["position"]) for item in body["items"]] == [("context", 0)]
+
+
+def test_only_a_symptom_button_may_carry_a_number(client: TestClient) -> None:
+    """A severity on an exercise button is a number no screen could explain."""
+    register(client)
+    exercise = catalog_ids(client, "exercises")[0]
+    context = catalog_ids(client, "contexts")[0]
+    for bad in (
+        {"event_type": "exercise", "definition_id": exercise["id"], "severity": 7},
+        {"event_type": "context", "definition_id": context["id"], "duration_min": 30},
+        {"event_type": "symptom", "definition_id": exercise["id"], "severity": 0},
+        {"event_type": "symptom", "definition_id": exercise["id"], "duration_min": -1},
+    ):
+        assert _put_bar(client, bad)[0] == 422, bad
+    assert client.get("/api/v1/catalog/quick-add").json() == []
+
+    symptom = catalog_ids(client, "symptoms")[0]
+    assert _put_bar(
+        client,
+        {"event_type": "symptom", "definition_id": symptom["id"], "severity": 1, "duration_min": 0},
+    )[0] == 200
+
+
+def test_the_bar_refuses_dead_buttons_and_bad_shapes(client: TestClient) -> None:
+    """Every button is checked before anything is written.
+
+    A half-saved bar is the worst outcome here: the person taps a button that
+    logs nothing, and the Settings sheet looks like it worked.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    assert _put_bar(client, {"event_type": "symptom", "definition_id": symptom["id"]})[0] == 200
+
+    assert _put_bar(client, {"event_type": "symptom", "definition_id": "nope"})[0] == 404
+    assert _put_bar(client, {"event_type": "unknown", "definition_id": symptom["id"]})[0] == 422
+    assert _put_bar(
+        client,
+        {"event_type": "symptom", "definition_id": symptom["id"]},
+        {"event_type": "symptom", "definition_id": symptom["id"]},
+    )[0] == 422
+    presets = catalog_ids(client, "exercises") + catalog_ids(client, "symptoms")
+    too_many = [{"event_type": "exercise", "definition_id": item["id"]} for item in presets]
+    assert len(too_many) > 12, "the bar is capped, and the cap belongs in a strip"
+    assert _put_bar(client, *too_many)[0] == 422
+
+    # Every call above failed, so the one good bar is still the saved one.
+    kept = client.get("/api/v1/catalog/quick-add").json()
+    assert [item["definition_id"] for item in kept] == [symptom["id"]]
+
+
+def test_a_button_outlives_its_preset_being_archived(client: TestClient) -> None:
+    """Un-archiving brings the button back, so the bar must not have eaten it.
+
+    What the editor gets instead is the flag that explains why that button is
+    inert, and a refusal to save a bar that still offers it.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    symptom_id = symptom["id"]
+    assert _put_bar(
+        client, {"event_type": "symptom", "definition_id": symptom_id, "severity": 5}
+    )[0] == 200
+    client.patch(
+        f"/api/v1/catalog/symptoms/{symptom_id}",
+        json={"is_archived": True},
+        headers=_h(client),
+    )
+
+    items = client.get("/api/v1/catalog/quick-add").json()
+    assert len(items) == 1 and items[0]["definition_archived"] is True
+    assert items[0]["definition_name"] == symptom["name"]
+    assert _put_bar(client, {"event_type": "symptom", "definition_id": symptom_id})[0] == 409
+
+
+def test_the_bar_is_yours_alone(client: TestClient) -> None:
+    """Another account's preset is not a button, even by id guesswork."""
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    assert _put_bar(client, {"event_type": "symptom", "definition_id": symptom["id"]})[0] == 200
+
+    client.post("/api/v1/auth/logout", headers=_h(client))
+    register(client, email="someone.else@example.com")
+    assert client.get("/api/v1/catalog/quick-add").json() == []
+    assert _put_bar(client, {"event_type": "symptom", "definition_id": symptom["id"]})[0] == 404
