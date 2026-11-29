@@ -179,7 +179,7 @@ export const fr: Record<MessageKey, string> = {
   "tile.symptoms": "Symptômes",
   "tile.relief": "Soulagement / médicaments",
   "tile.triggers": "Déclencheurs",
-  "log.hintBefore": "Un appui ouvre le panneau, le suivant l'enregistre. Saisie tardive ? Utilisez les repères",
+  "log.hintBefore": "Un bouton de la barre enregistre en un appui ; une tuile ouvre le panneau, et l'appui suivant enregistre. Saisie tardive ? Utilisez les repères",
   "log.hintChips": "-1 h / -3 h",
   "log.hintAfter": "pour que le calcul des corrélations reste juste.",
   // -- the quick-log drawer --------------------------------------------------

@@ -188,7 +188,7 @@ export const en = {
   "tile.symptoms": "Symptoms",
   "tile.relief": "Relief / Meds",
   "tile.triggers": "Triggers",
-  "log.hintBefore": "One tap opens the drawer, the next tap saves it. Late entry? Use the",
+  "log.hintBefore": "A bar button saves in one tap; a tile opens the drawer, and its next tap saves. Late entry? Use the",
   "log.hintChips": "-1h / -3h",
   "log.hintAfter": "chips so the correlation maths stays honest.",
   // -- the quick-log drawer --------------------------------------------------
