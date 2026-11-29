@@ -33,6 +33,8 @@ def _log(
     severity: int | None = 5,
     severity_default: bool = False,
     category: str = "",
+    duration_min: int | None = 240,
+    duration_default: bool = False,
 ) -> Event:
     return Event(
         kind=kind,
@@ -45,6 +47,10 @@ def _log(
         effort=6 if kind == "exercise" else None,
         severity=severity if kind == "symptom" else None,
         severity_default=severity_default,
+        # Every symptom log has a length now, so the synthetic diaries carry one
+        # too: 4 h unless the test says otherwise, exactly like the product.
+        duration_min=duration_min if kind == "symptom" else None,
+        duration_default=duration_default if kind == "symptom" else False,
     )
 
 
@@ -158,3 +164,82 @@ def test_a_daily_exposure_says_why_it_cannot_tell() -> None:
     assert analysis.pairs_examined == 1
     # ...and the refusal is explained, not hidden: the reason is the finding here.
     assert analysis.gates == [{"gate": "no_comparable_windows", "pairs": 1}]
+
+
+# -- what a window can hit now that a symptom log is an interval ------------
+
+
+def test_the_unit_scored_is_the_flare_not_the_tap() -> None:
+    """One evening's flare, tapped twice, is one follow-up.
+
+    Scoring rows would let *logging habits* move the numerator: the person who
+    taps "still hurting" at 15:50 and again at 16:10 would count twice against the
+    one who taps once. `hits` counts episode onsets; `window_logs` keeps the row
+    count so the card can print "16 flares from 32 taps" instead of hiding it.
+    """
+    events: list[Event] = []
+    for day in range(0, 60, 2):
+        at = BASE_UTC + day * DAY + 9 * 3600
+        events.append(_log("exercise", "squat", at))
+        if day // 2 < 16:
+            onset = at + 3 * 3600  # 12:00, inside the 1-6 h window
+            events.append(_log("symptom", "heaviness", onset))
+            events.append(_log("symptom", "heaviness", onset + 50 * 60))
+    analysis = analyse(events, window=WINDOW, range_start=RANGE_START, range_end=RANGE_END)
+    assert len(analysis.findings) == 1
+    finding = analysis.findings[0]
+    assert finding.hits == 16, "32 taps merged into 16 flares"
+    assert finding.window_logs == 32
+    assert analysis.symptom_logs == 32 and analysis.episode_count == 16
+
+
+def test_a_flare_that_was_already_running_is_counted_not_credited() -> None:
+    """The confounder that durations make common, printed instead of buried.
+
+    Twenty sessions happen while a flare that began two hours earlier is still
+    running. Scoring rows would call ten-plus of those "follow-ups" — the single
+    easiest way for this app to fake a pattern out of someone treating a symptom
+    they already had. Onset scoring refuses them, and `already_active_sessions`
+    says how often it happened, because that number is also the honest reason to
+    distrust the pair: doing the squat *because* the back hurt is an adaptation,
+    not a cause.
+    """
+    events: list[Event] = []
+    for day in range(0, 60, 2):
+        at = BASE_UTC + day * DAY + 9 * 3600
+        events.append(_log("exercise", "squat", at))
+        if day < 40:
+            events.append(_log("symptom", "heaviness", at - 2 * 3600))  # 07:00
+            events.append(_log("symptom", "heaviness", at + 90 * 60))  # 10:30 re-tap
+        else:
+            events.append(_log("symptom", "heaviness", at + 3 * 3600))  # 12:00, after
+
+    analysis = analyse(events, window=WINDOW, range_start=RANGE_START, range_end=RANGE_END)
+    assert len(analysis.findings) == 1
+    finding = analysis.findings[0]
+    assert finding.sessions == 30
+    assert finding.hits == 10, "only the episodes that started after a session can follow it"
+    assert finding.already_active_sessions == 20
+    assert finding.window_logs == 30, "the rows are still visible, they just are not evidence"
+    assert analysis.episode_count == 30
+
+
+def test_rows_and_flares_are_counted_over_the_whole_diary_not_the_scored_subset() -> None:
+    """A thin diary still has to be able to say what it contains.
+
+    `symptom_logs` has always counted every row, and the card prints that number.
+    If `episode_count` counted only the presets that cleared the five-row candidate
+    gate, a diary with three entries would read "3 entries merged into 0 flares" —
+    a sentence that describes nothing and makes the honest number look like a bug.
+    """
+    events: list[Event] = []
+    for day in range(0, 60, 20):
+        at = BASE_UTC + day * DAY + 9 * 3600
+        events.append(_log("exercise", "squat", at))
+    for hour in (9, 10, 11):  # one morning, tapped three times, below the gate
+        events.append(_log("symptom", "heaviness", BASE_UTC + 10 * DAY + hour * 3600))
+
+    analysis = analyse(events, window=WINDOW, range_start=RANGE_START, range_end=RANGE_END)
+    assert analysis.symptom_logs == 3
+    assert analysis.episode_count == 1, "three overlapping taps are one flare"
+    assert analysis.eligible_symptoms == 0, "which pairs got scored is a separate question"

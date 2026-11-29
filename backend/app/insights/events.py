@@ -28,7 +28,9 @@ SELECT 'exercise' AS kind,
        el.sets_done                  AS sets_done,
        el.effort_rpe                 AS effort,
        NULL                          AS severity,
-       0                             AS severity_default
+       0                             AS severity_default,
+       NULL                          AS duration_min,
+       0                             AS duration_default
   FROM exercise_logs el
   JOIN exercise_definitions ed ON ed.id = el.exercise_id
  WHERE el.user_id = ? AND el.occurred_at_utc >= ?
@@ -42,7 +44,9 @@ SELECT 'symptom' AS kind,
        NULL                          AS sets_done,
        NULL                          AS effort,
        sl.severity                   AS severity,
-       sl.severity_default           AS severity_default
+       sl.severity_default           AS severity_default,
+       sl.duration_min               AS duration_min,
+       sl.duration_default           AS duration_default
   FROM symptom_logs sl
   JOIN symptom_definitions sd ON sd.id = sl.symptom_id
  WHERE sl.user_id = ? AND sl.occurred_at_utc >= ?
@@ -56,7 +60,9 @@ SELECT 'context' AS kind,
        NULL                          AS sets_done,
        NULL                          AS effort,
        cl.intensity                  AS severity,
-       0                             AS severity_default
+       0                             AS severity_default,
+       NULL                          AS duration_min,
+       0                             AS duration_default
   FROM context_logs cl
   JOIN context_definitions cd ON cd.id = cl.context_id
  WHERE cl.user_id = ? AND cl.occurred_at_utc >= ?
@@ -79,6 +85,11 @@ class Event:
     effort: int | None  # exercise `effort_rpe`; the RPE the person chose to log
     severity: int | None
     severity_default: bool
+    # Symptoms only: the episode length and whether anybody chose it. Nothing
+    # here merges the intervals — that is `app.episodes`, so the logging path,
+    # History and the analytics cannot disagree about what a flare is.
+    duration_min: int | None = None
+    duration_default: bool = False
 
     @property
     def local_seconds(self) -> int:
@@ -110,6 +121,8 @@ async def load_events(db: Database, user_id: str, since: int) -> list[Event]:
             effort=None if row["effort"] is None else int(row["effort"]),
             severity=None if row["severity"] is None else int(row["severity"]),
             severity_default=bool(row["severity_default"]),
+            duration_min=None if row["duration_min"] is None else int(row["duration_min"]),
+            duration_default=bool(row["duration_default"]),
         )
         for row in rows
     ]

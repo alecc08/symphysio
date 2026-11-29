@@ -48,6 +48,10 @@ CSV_COLUMNS = (
     # able to tell those apart, and the file has to be explainable without this
     # repository next to it.
     "severity_default",
+    # The same disclosure for the episode length: 1 when `duration_min` is the
+    # preset's usual length (or the backfilled 4 h) rather than a tapped number.
+    # Without it, every episode in the file looks measured.
+    "duration_default",
     "note",
 )
 METRIC_NAMES = {"exercise": "effort_rpe", "symptom": "severity", "context": "intensity"}
@@ -139,6 +143,7 @@ def _csv_row(row: dict[str, Any]) -> list[str]:
         _safe(row["body_region"]),
         _safe(row["category"]),
         _safe(row["severity_default"]),
+        _safe(row["duration_default"]),
         _safe(row["note"]),
     ]
 
@@ -173,6 +178,7 @@ def _plan_csv_row(row: dict[str, Any]) -> list[str]:
         "",
         "",
         _safe(row["kind"]),
+        "",
         "",
         _safe(row["text"]),
     ]
@@ -263,9 +269,11 @@ async def export_json(
     }
     return {
         "app": "symphysio",
-        # 2 = plan_events and severity_default joined the dump. Anything reading
+        # 2 = plan_events and severity_default joined the dump.
+        # 3 = symptom episodes (duration_min is always written, duration_default
+        # says whether anybody chose it) and the quick-add bar. Anything reading
         # these files should be able to tell which shape it has.
-        "schema_version": 2,
+        "schema_version": 3,
         "exported_at_utc": now_utc(),
         "user": {
             "id": user_id,
@@ -284,6 +292,12 @@ async def export_json(
         "plan_events": await db.rows(
             "SELECT * FROM plan_events WHERE user_id = ? ORDER BY occurred_at_utc DESC",
             (user_id,),
+        ),
+        # The one-tap bar: which buttons this person chose, in what order, and the
+        # severity/length each tap applies. Part of the account's shape, so a
+        # restore that dropped it would quietly turn one tap back into two.
+        "quick_add": await db.rows(
+            "SELECT * FROM quick_add_items WHERE user_id = ? ORDER BY position", (user_id,)
         ),
         "timeline": await _rows(db, user_id, from_, to),
     }

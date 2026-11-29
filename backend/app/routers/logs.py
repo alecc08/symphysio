@@ -14,9 +14,20 @@ from pydantic import ValidationError
 
 from ..db import Database
 from ..deps import AuthedUser, LocaleDep, get_db
+from ..episodes import (
+    MAX_EPISODE_MINUTES,
+    Row,
+    active_episodes,
+    episodes_for,
+    join_episode,
+    resolve_duration,
+    scan_window,
+)
 from ..i18n import t
 from ..ids import new_id, now_utc
 from ..schemas import (
+    MIN_EPOCH,
+    ActiveSymptomOut,
     ContextLogCreate,
     ContextLogUpdate,
     ExerciseLogCreate,
@@ -44,8 +55,8 @@ SELECT_LOG = {
         " occurred_at_utc FROM exercise_logs WHERE id = ? AND user_id = ?"
     ),
     "symptom": (
-        "SELECT body_region, severity, duration_min, note, occurred_at_utc, severity_default"
-        " FROM symptom_logs WHERE id = ? AND user_id = ?"
+        "SELECT body_region, severity, duration_min, note, occurred_at_utc,"
+        " severity_default, duration_default FROM symptom_logs WHERE id = ? AND user_id = ?"
     ),
     "context": (
         "SELECT intensity, note, occurred_at_utc FROM context_logs WHERE id = ? AND user_id = ?"
@@ -59,7 +70,8 @@ UPDATE_LOG = {
     ),
     "symptom": (
         "UPDATE symptom_logs SET body_region = ?, severity = ?, duration_min = ?, note = ?,"
-        " occurred_at_utc = ?, severity_default = ? WHERE id = ? AND user_id = ?"
+        " occurred_at_utc = ?, severity_default = ?, duration_default = ?"
+        " WHERE id = ? AND user_id = ?"
     ),
     "context": (
         "UPDATE context_logs SET intensity = ?, note = ?, occurred_at_utc = ?"
@@ -84,6 +96,7 @@ EDIT_COLUMNS = {
         "note",
         "occurred_at_utc",
         "severity_default",
+        "duration_default",
     ),
     "context": ("intensity", "note", "occurred_at_utc"),
 }
@@ -96,8 +109,8 @@ INSERTS = {
     ),
     "symptom": (
         "INSERT INTO symptom_logs (id, user_id, symptom_id, body_region, occurred_at_utc,"
-        " logged_at_utc, tz_offset_min, severity, duration_min, note, severity_default)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " logged_at_utc, tz_offset_min, severity, duration_min, note, severity_default,"
+        " duration_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ),
     "context": (
         "INSERT INTO context_logs (id, user_id, context_id, occurred_at_utc, logged_at_utc,"
@@ -107,7 +120,10 @@ INSERTS = {
 
 DEF_SELECT = {
     "exercise": "id, is_archived, default_sets, default_reps, default_sec",
-    "symptom": "id, is_archived, default_region",
+    # `default_duration_min` is the symptom's usual episode length: what a tap
+    # writes when nobody said how long, and the reason the row can then say the
+    # length was assumed rather than answered.
+    "symptom": "id, name, is_archived, default_region, default_duration_min",
     "context": "id, is_archived",
 }
 
@@ -148,6 +164,40 @@ def _occurred(payload: Any) -> int:
 
 def _created(log_id: str, kind: str) -> dict[str, Any]:
     return {"id": log_id, "event_type": kind, "status": "created"}
+
+
+SYMPTOM_ROWS_SQL = """
+SELECT sl.symptom_id AS def_id, sd.name, sl.occurred_at_utc, sl.tz_offset_min,
+       sl.duration_min, sl.duration_default
+  FROM symptom_logs sl
+  JOIN symptom_definitions sd ON sd.id = sl.symptom_id AND sd.user_id = sl.user_id
+ WHERE sl.user_id = ? AND sl.symptom_id = ?
+   AND sl.occurred_at_utc >= ? AND sl.occurred_at_utc <= ?
+"""
+
+#: One symptom's logs inside the radius an episode could join with. Not a
+#: lookback taste: nothing longer than `MAX_EPISODE_MINUTES` can be stored, so
+#: anything outside this range cannot possibly touch this span.
+SCAN_RADIUS_MINUTES = MAX_EPISODE_MINUTES
+
+
+async def _symptom_rows(db: Database, user_id: str, symptom_id: str, around: int) -> list[Row]:
+    low, high = scan_window(around, SCAN_RADIUS_MINUTES)
+    return _rows(await db.rows(SYMPTOM_ROWS_SQL, (user_id, symptom_id, low, high)))
+
+
+def _rows(logs: list[dict[str, Any]]) -> list[Row]:
+    return [
+        Row(
+            def_id=str(row["def_id"]),
+            name=str(row["name"]),
+            occurred_at_utc=int(row["occurred_at_utc"]),
+            tz_offset_min=int(row["tz_offset_min"]),
+            duration_min=None if row["duration_min"] is None else int(row["duration_min"]),
+            duration_default=bool(row["duration_default"]),
+        )
+        for row in logs
+    ]
 
 
 async def _load_log(
@@ -205,6 +255,14 @@ async def log_symptom(
     definition = await _require_definition(
         db, user["id"], "symptom", payload.symptom_id, locale
     )
+    occurred = _occurred(payload)
+    # The length is never left blank any more: a symptom log is an episode, and
+    # the only question is whether the number is the person's or the preset's.
+    duration_min, duration_default = resolve_duration(
+        payload.duration_min, definition.get("default_duration_min"), payload.duration_default
+    )
+    # Read the neighbours *before* inserting, so the new row is not counted twice.
+    prior = await _symptom_rows(db, user["id"], payload.symptom_id, occurred)
     log_id = new_id()
     await db.execute(
         INSERTS["symptom"],
@@ -213,16 +271,37 @@ async def log_symptom(
             user["id"],
             payload.symptom_id,
             _pick(payload.body_region, definition.get("default_region")),
-            _occurred(payload),
+            occurred,
             now_utc(),
             payload.tz_offset_min,
             payload.severity,
-            payload.duration_min,
+            duration_min,
             payload.note,
             int(payload.severity_default),
+            duration_default,
         ),
     )
-    return _created(log_id, "symptom")
+    created = _created(log_id, "symptom")
+    # A tap on a symptom that is already running is "still hurting", and the only
+    # way the client can say so (or show "until 18:00") is for the write to answer
+    # with the episode it just made. Computed, never stored: see app/episodes.py.
+    join = join_episode(
+        prior,
+        Row(
+            def_id=payload.symptom_id,
+            name=str(definition.get("name") or ""),
+            occurred_at_utc=occurred,
+            tz_offset_min=payload.tz_offset_min,
+            duration_min=duration_min,
+            duration_default=bool(duration_default),
+        ),
+    )
+    created["episode"] = {
+        **join.episode.as_dict(),
+        "continuing": join.continuing,
+        "continued_logs": join.prior_logs,
+    }
+    return created
 
 
 @router.post("/logs/contexts", status_code=status.HTTP_201_CREATED)
@@ -247,13 +326,58 @@ async def log_context(
     return _created(log_id, "context")
 
 
+ACTIVE_SQL = """
+SELECT sl.symptom_id AS def_id, sd.name, sl.occurred_at_utc, sl.tz_offset_min,
+       sl.duration_min, sl.duration_default
+  FROM symptom_logs sl
+  JOIN symptom_definitions sd ON sd.id = sl.symptom_id AND sd.user_id = sl.user_id
+ WHERE sl.user_id = ? AND sd.is_archived = 0
+   AND sl.occurred_at_utc >= ? AND sl.occurred_at_utc <= ?
+"""
+
+
+@router.get("/logs/symptoms/active", response_model=list[ActiveSymptomOut])
+async def active_symptoms(
+    user: AuthedUser,
+    db: DbDep,
+    at: Annotated[int | None, Query(ge=MIN_EPOCH)] = None,
+) -> list[ActiveSymptomOut]:
+    """Which flares are still running right now — the "still hurting" list.
+
+    Without this, a second tap on "Heaviness" three hours after the first looks
+    like a brand-new symptom to both the screen and the person. With it, the tile
+    can say *still hurting · until 18:00* and the tap can be labelled for what it
+    is. An archived preset is left out on purpose: the button is gone, so the app
+    should not keep announcing a symptom that person removed.
+
+    `at` exists for tests and for a device whose clock the caller already
+    distrusts; nobody in the app sends it.
+    """
+    when = at if at is not None else now_utc()
+    low, _high = scan_window(when, SCAN_RADIUS_MINUTES)
+    rows = await db.rows(ACTIVE_SQL, (user["id"], low, when))
+    running = active_episodes(episodes_for(_rows(rows)), when)
+    return [
+        ActiveSymptomOut(
+            symptom_id=episode.def_id,
+            name=episode.name,
+            started_at_utc=episode.started_at_utc,
+            ends_at_utc=episode.ends_at_utc,
+            minutes_left=(episode.ends_at_utc - when) // 60,
+            logs=episode.logs,
+            duration_assumed=episode.assumed,
+        )
+        for episode in sorted(running, key=lambda item: (item.ends_at_utc, item.def_id))
+    ]
+
+
 TIMELINE_SELECT = """
 SELECT v.id, v.event_type, v.def_id, v.occurred_at_utc, v.tz_offset_min, v.primary_metric,
        v.note,
        COALESCE(ed.name, sd.name, cd.name) AS definition_name,
        COALESCE(el.logged_at_utc, sl.logged_at_utc, cl.logged_at_utc) AS logged_at_utc,
        el.sets_done, el.reps_done, el.duration_sec, el.pain_during,
-       sl.body_region, sl.severity, sl.duration_min, sl.severity_default,
+       sl.body_region, sl.severity, sl.duration_min, sl.severity_default, sl.duration_default,
        cd.category, cl.intensity
 FROM v_unified_timeline v
 LEFT JOIN exercise_definitions ed ON ed.id = v.def_id AND ed.user_id = v.user_id
@@ -334,10 +458,15 @@ async def patch_log(
             status_code=status.HTTP_404_NOT_FOUND, detail=t("err.log_not_found", locale)
         )
     merged = {**found, **payload.model_dump(exclude_unset=True)}
-    if event_type == "symptom" and "severity" in payload.model_dump(exclude_unset=True):
+    changed = payload.model_dump(exclude_unset=True)
+    if event_type == "symptom" and "severity" in changed:
         # A hand-edited number is a chosen number. History edits are exactly how a
         # default becomes a measurement, so the flag clears here and nowhere else.
         merged["severity_default"] = 0
+    if event_type == "symptom" and "duration_min" in changed:
+        # Same rule for the episode length: the 4 h the app assumed becomes a
+        # measured span the moment somebody types a number into it.
+        merged["duration_default"] = 0
     await db.execute(
         UPDATE_LOG[event_type],
         [merged[column] for column in columns] + [log_id, user["id"]],

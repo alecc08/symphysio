@@ -160,6 +160,181 @@ def test_summary_is_scoped_to_the_window(client: TestClient) -> None:
     ] == 1
 
 
+def test_burden_counts_flares_and_hours_not_taps(client: TestClient) -> None:
+    """A 4-hour flare tapped twice is one flare, and 5 hours of symptom.
+
+    The row count stays beside it, because a physio reading the export needs both
+    numbers: 2 taps is what this person did, 1 flare over 300 minutes is what they
+    lived through.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    day = ((NOW - 5 * DAY) // DAY) * DAY  # midnight UTC, so both taps share a day
+    for hours in (9, 10):  # 09:00 and 10:00, each meaning "the next 4 hours"
+        client.post(
+            "/api/v1/logs/symptoms",
+            json={
+                "symptom_id": symptom["id"],
+                "severity": 6,
+                "duration_min": 240,
+                "occurred_at_utc": day + hours * 3_600,
+                "tz_offset_min": 0,
+            },
+            headers=_h(client),
+        )
+    body = client.get("/api/v1/analytics/summary", params={"days": 30}).json()
+    assert body["totals"]["symptoms"] == 2, "the taps stay counted as taps"
+    assert body["totals"]["symptom_episodes"] == 1
+    assert body["totals"]["symptom_minutes"] == 300, "09:00 through 14:00, counted once"
+    logged = [point for point in body["daily"] if point["logged"]]
+    assert [point["symptom_episodes"] for point in logged] == [1]
+    assert [point["symptom_minutes"] for point in logged] == [300]
+    assert body["coverage"]["symptom_episodes"] == 1
+
+
+def test_an_assumed_length_is_counted_as_assumed(client: TestClient) -> None:
+    """Half of a diary's durations may be the app's guess; the totals say which.
+
+    A trend in hours is only as good as that number, so it is printed next to the
+    hours rather than left for someone to wonder about.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    day = ((NOW - 6 * DAY) // DAY) * DAY
+    client.post(
+        "/api/v1/logs/symptoms",
+        json={
+            "symptom_id": symptom["id"],
+            "severity": 4,
+            "occurred_at_utc": day + 9 * 3_600,
+            "tz_offset_min": 0,
+        },
+        headers=_h(client),
+    )  # no length given: the preset's 240, assumed
+    client.post(
+        "/api/v1/logs/symptoms",
+        json={
+            "symptom_id": symptom["id"],
+            "severity": 7,
+            "duration_min": 30,
+            "occurred_at_utc": day + 20 * 3_600,
+            "tz_offset_min": 0,
+        },
+        headers=_h(client),
+    )
+    body = client.get("/api/v1/analytics/summary", params={"days": 30}).json()
+    assert body["totals"]["duration_assumed"] == 1
+    assert body["totals"]["symptom_minutes"] == 270
+    logged = [point for point in body["daily"] if point["logged"]]
+    assert [point["duration_assumed"] for point in logged] == [1]
+    assert body["totals"]["symptom_episodes"] == 2, "12 hours apart is not one flare"
+
+
+def test_the_trend_card_labels_the_severity_it_prints(client: TestClient) -> None:
+    """The headline severity is chosen once, and says who answered it.
+
+    Seven drawer-default 5s and three real 8s: the blended mean is 5.9, which is
+    mostly the app's own number. Printing that as "typical severity" would be the
+    app measuring itself, so the card gets `chosen_only` and 8.0 instead.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    for index in range(7):
+        client.post(
+            "/api/v1/logs/symptoms",
+            json={
+                "symptom_id": symptom["id"],
+                "severity": 5,
+                "severity_default": True,
+                "duration_min": 60,
+                "occurred_at_utc": NOW - (index + 2) * DAY + 9 * 3_600,
+                "tz_offset_min": 0,
+            },
+            headers=_h(client),
+        )
+    for index in range(3):
+        client.post(
+            "/api/v1/logs/symptoms",
+            json={
+                "symptom_id": symptom["id"],
+                "severity": 8,
+                "duration_min": 60,
+                "occurred_at_utc": NOW - (index + 2) * DAY + 15 * 3_600,
+                "tz_offset_min": 0,
+            },
+            headers=_h(client),
+        )
+    trend = client.get(
+        f"/api/v1/analytics/symptoms/{symptom['id']}", params={"days": 30}
+    ).json()
+    assert trend["severity"]["logs"] == 10
+    assert trend["severity"]["defaults"] == 7
+    assert trend["severity"]["label"] == "chosen_only"
+    assert trend["severity"]["value"] == 8.0
+    # The chart line is still the plain blend — it is labelled, not hidden.
+    assert trend["severity_defaults"] == 7
+
+
+def test_csv_export_separates_measured_lengths_from_assumed_ones(client: TestClient) -> None:
+    """A physio opening the file can tell a tapped length from the app's guess.
+
+    Every symptom row has a length now, so without this column the export would
+    present 4-hour assumptions as if somebody had measured them.
+    """
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    client.post(
+        "/api/v1/logs/symptoms",
+        json={"symptom_id": symptom["id"], "severity": 4, "tz_offset_min": 0},
+        headers=_h(client),
+    )
+    client.post(
+        "/api/v1/logs/symptoms",
+        json={
+            "symptom_id": symptom["id"],
+            "severity": 5,
+            "duration_min": 45,
+            "tz_offset_min": 0,
+        },
+        headers=_h(client),
+    )
+    lines = client.get("/api/v1/export/csv").text.strip().splitlines()
+    header = lines[0].lstrip("\ufeff").split(",")
+    kind = header.index("event_type")
+    minutes = header.index("duration_min")
+    assumed = header.index("duration_default")
+    rows = [line.split(",") for line in lines[1:]]
+    assert sorted((row[minutes], row[assumed]) for row in rows if row[kind] == "symptom") == [
+        ("240", "1"),
+        ("45", "0"),
+    ]
+
+
+def test_the_json_dump_carries_the_bar_and_says_its_shape(client: TestClient) -> None:
+    """The one-tap bar is part of the account, so an export that dropped it would
+    quietly turn one tap back into two on restore."""
+    register(client)
+    symptom = catalog_ids(client, "symptoms")[0]
+    exercise = catalog_ids(client, "exercises")[0]
+    client.put(
+        "/api/v1/catalog/quick-add",
+        json={
+            "items": [
+                {"event_type": "symptom", "definition_id": symptom["id"], "severity": 4},
+                {"event_type": "exercise", "definition_id": exercise["id"]},
+            ]
+        },
+        headers=_h(client),
+    )
+    body = client.get("/api/v1/export/json").json()
+    assert body["schema_version"] == 3, "readers branch on this"
+    assert [(item["event_type"], item["position"]) for item in body["quick_add"]] == [
+        ("symptom", 0),
+        ("exercise", 1),
+    ]
+    assert body["quick_add"][0]["severity"] == 4
+
+
 def test_the_lag_endpoint_is_gone(client: TestClient) -> None:
     """It printed a count as a finding. Nothing may call it again by accident."""
     register(client)

@@ -126,10 +126,10 @@ def test_every_preset_name_has_a_quebec_french_spelling() -> None:
     english: set[str] = set()
     for profile in PROFILES.values():
         english.update(name for name, *_rest in profile.exercises)
-        english.update(name for name, _region in profile.symptoms)
+        english.update(name for name, *_rest in profile.symptoms)
         english.update(name for _category, name in profile.contexts)
     english.update(name for name, *_rest in seed.SUGGESTED_EXERCISES)
-    english.update(name for name, _region in seed.SUGGESTED_SYMPTOMS)
+    english.update(name for name, *_rest in seed.SUGGESTED_SYMPTOMS)
     english.update(name for _category, name in seed.SUGGESTED_CONTEXTS)
     missing = sorted(name for name in english if name not in PRESET_NAMES_FR)
     assert not missing, f"no French spelling for: {missing}"

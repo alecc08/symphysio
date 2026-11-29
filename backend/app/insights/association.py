@@ -8,12 +8,23 @@ pairs as findings at this diary's real density, and 400 of 400 at eight logs a d
 (docs/INSIGHTS_PLAN.md §1.1). That is the failure mode this file exists to avoid.
 
 The design in one paragraph: each exposure log is a *session*, and it is a hit
-when ≥1 symptom log lands inside `[t + min, t + max]`. The comparison is not "how
-often symptoms happen overall" but "how often they happen in windows of the same
-length, at the same time of day, on days when X did not happen" — placed ±1 to ±3
-days from each session. Time-of-day is a real effect here (there is a
+when a symptom **episode starts** inside `[t + min, t + max]`. The comparison is
+not "how often symptoms happen overall" but "how often they happen in windows of
+the same length, at the same time of day, on days when X did not happen" — placed
+±1 to ±3 days from each session. Time-of-day is a real effect here (there is a
 time-of-day card), so an unmatched baseline would fake a lag out of mornings.
 Then the Wilson interval, which is what survives small N honestly.
+
+One thing changed when symptom logs became episodes (docs/EPISODES_PLAN.md): the
+unit scored is the **onset**, not the row. Three reasons, all of them in the
+honest direction. A flare logged twice in one evening is one event, so scoring
+rows would let the person's logging habits move the numerator. A flare that was
+*already running* when the session happened did not follow it — and with a 4-hour
+default, that state is common enough to be the main way a pair could look real by
+accident, so it is now counted and printed (`already_active_sessions`) instead of
+being folded into "hits". And the counts on the card can then say how many rows
+merged into how many flares, which is the one thing a reader needs to trust a
+duration-based diary.
 """
 
 from __future__ import annotations
@@ -24,6 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import NormalDist
 
+from ..episodes import Episode, episodes_for
 from .events import Event, exposures
 
 DAY_SECONDS = 86_400
@@ -142,6 +154,16 @@ class Finding:
     gate: str  # "" when a verdict was reached
     avg_severity: float | None
     default_severity_hits: int
+    #: How many symptom *rows* fell inside the scored windows, against `hits`,
+    #: which counts the flares they merged into. The card prints both: a reader
+    #: who knows a 4-hour flare was tapped three times needs to see that the
+    #: maths counted it once.
+    window_logs: int
+    #: Sessions taken while this symptom was already running. Not a verdict and
+    #: not a hit — it is the reason the pair may be an adaptation ("I did the
+    #: squat because my back hurt") rather than a cause, and it is printed so the
+    #: person can discount the finding themselves.
+    already_active_sessions: int
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -163,6 +185,8 @@ class Finding:
             "gate": self.gate,
             "avg_severity": self.avg_severity,
             "default_severity_hits": self.default_severity_hits,
+            "window_logs": self.window_logs,
+            "already_active_sessions": self.already_active_sessions,
         }
 
 
@@ -181,6 +205,11 @@ class Analysis:
     # more useful answer than "not enough data": for someone who trains every day
     # there is no comparable day, and saying so is the result.
     gates: list[dict[str, object]]
+    #: Rows vs flares over the whole range. A diary where 30 taps merge into 8
+    #: flares is thinner than one with 30 flares, and the card has to be able to
+    #: say which one it is looking at.
+    symptom_logs: int
+    episode_count: int
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -196,6 +225,8 @@ class Analysis:
             "eligible_symptoms": self.eligible_symptoms,
             "skipped_sessions": self.skipped_sessions,
             "days_covered": self.days_covered,
+            "symptom_logs": self.symptom_logs,
+            "episode_count": self.episode_count,
             "gates": list(self.gates),
         }
 
@@ -258,35 +289,55 @@ def _pair(
     symptom_id: str,
     symptom_name: str,
     sessions: Sequence[Event],
-    symptom_times: Sequence[int],
+    episode_starts: Sequence[int],
     symptom_logs: Sequence[Event],
+    episodes: Sequence[Episode],
     window: Window,
     range_start: int,
     range_end: int,
     z: float = Z_95,
 ) -> Finding:
-    """One (exposure, symptom) pair: counts, matched baseline, Wilson bounds, verdict."""
+    """One (exposure, symptom) pair: counts, matched baseline, Wilson bounds, verdict.
+
+    `episode_starts` are this symptom's merged episode onsets in local seconds —
+    the values a window can hit. `episodes` is the same set of spans, used for the
+    already-running check. Both come from `app.episodes`, so the merge cannot
+    drift from the one the Log screen and History show.
+    """
     busy_days = {event.local_seconds // DAY_SECONDS for event in sessions}
     hits = 0
-    default_hits = 0
-    severity_sum = 0
-    severity_n = 0
+    already_active = 0
+    inside: set[int] = set()
     for session in sessions:
         local = session.local_seconds
         start = local + window.seconds[0]
         end = local + window.seconds[1]
-        if _contains(symptom_times, start, end):
+        if _contains(episode_starts, start, end):
             hits += 1
-            for log in symptom_logs:
-                if start <= log.local_seconds <= end:
-                    if log.severity is not None:
-                        severity_sum += log.severity
-                        severity_n += 1
-                    if log.severity_default:
-                        default_hits += 1
+        # A symptom that was already hurting at the moment of the session cannot
+        # have followed it. Counted separately, never added to `hits`.
+        if any(item.started_local <= local < item.ends_local for item in episodes):
+            already_active += 1
+        for index, log in enumerate(symptom_logs):
+            if start <= log.local_seconds <= end:
+                inside.add(index)
+    # Severity is averaged over the distinct rows inside the windows, not over
+    # (window x row) pairs: the same symptom log inside two overlapping sessions
+    # is one data point, which is the join-inflation bug INSIGHTS_PLAN §1.1
+    # measured, applied to the severity column instead of the count.
+    severity_sum = 0
+    severity_n = 0
+    default_hits = 0
+    for index in inside:
+        log = symptom_logs[index]
+        if log.severity is not None:
+            severity_sum += log.severity
+            severity_n += 1
+        if log.severity_default:
+            default_hits += 1
 
     controls = _control_windows(sessions, busy_days, window, range_start, range_end)
-    control_hits = sum(1 for start, end in controls if _contains(symptom_times, start, end))
+    control_hits = sum(1 for start, end in controls if _contains(episode_starts, start, end))
 
     sessions_n, controls_n = len(sessions), len(controls)
     exposed_low, exposed_high = wilson_bounds(hits, sessions_n, z)
@@ -336,6 +387,8 @@ def _pair(
         gate=gate,
         avg_severity=round(severity_sum / severity_n, 1) if severity_n else None,
         default_severity_hits=default_hits,
+        window_logs=len(inside),
+        already_active_sessions=already_active,
     )
 
 
@@ -373,13 +426,24 @@ def analyse(
     eligible_symptoms = {
         def_id: logs for def_id, logs in symptoms.items() if len(logs) >= min_logs
     }
+    # Merged once per symptom, not once per pair: the onset list and the
+    # already-running check are the same for every exposure tested against it.
+    # The candidate filter still counts *rows* — that is the number INSIGHTS_PLAN
+    # §2.3 capped to hold multiplicity down — and `episode_count` beside it is
+    # what lets the card say "23 rows, 9 flares".
+    spans_by_symptom = {
+        def_id: episodes_for(logs) for def_id, logs in eligible_symptoms.items()
+    }
+    onsets_by_symptom = {
+        def_id: sorted(span.started_local for span in spans)
+        for def_id, spans in spans_by_symptom.items()
+    }
 
     z = adjusted_z(len(candidates) * len(eligible_symptoms))
     findings: list[Finding] = []
     gate_counts: Counter[str] = Counter()
     for (kind, exposure_id), sessions in candidates.items():
         for symptom_id, logs in eligible_symptoms.items():
-            symptom_times = sorted(log.local_seconds for log in logs)
             pair = _pair(
                 exposure_kind=kind,
                 exposure_id=exposure_id,
@@ -387,8 +451,9 @@ def analyse(
                 symptom_id=symptom_id,
                 symptom_name=logs[0].name,
                 sessions=sessions,
-                symptom_times=symptom_times,
+                episode_starts=onsets_by_symptom[symptom_id],
                 symptom_logs=logs,
+                episodes=spans_by_symptom[symptom_id],
                 window=window,
                 range_start=range_start,
                 range_end=range_end,
@@ -413,6 +478,13 @@ def analyse(
         eligible_symptoms=len(eligible_symptoms),
         skipped_sessions=sum(1 for event in events if event.is_skipped_session),
         days_covered=len({event.local_seconds // DAY_SECONDS for event in events}),
+        symptom_logs=sum(len(logs) for logs in symptoms.values()),
+        # Every symptom row in the range, not only the ones whose preset cleared
+        # the candidate gate: the card prints "24 entries merged into 9 flares",
+        # and that sentence is about the diary, not about which pairs got scored.
+        # Counting only the eligible ones would print "2 entries, 0 flares" for a
+        # thin diary, which is not a thing anybody could read.
+        episode_count=sum(len(episodes_for(logs)) for logs in symptoms.values()),
         gates=[
             {"gate": name, "pairs": count}
             for name, count in sorted(gate_counts.items(), key=lambda item: (-item[1], item[0]))
