@@ -52,6 +52,10 @@ export interface SymptomDefinition {
   id: string;
   name: string;
   body_region: string | null;
+  /** How long this symptom usually runs, in minutes — what a one-tap log writes
+   *  when nobody says a length. Null means the preset has no opinion, so the
+   *  instance default (4 h) applies and the row says the length was assumed. */
+  default_duration_min: number | null;
   icon_key: string;
   is_archived: boolean;
   sort_order: number;
@@ -87,12 +91,70 @@ export interface Suggestion {
   default_sets?: number | null;
   default_reps?: number | null;
   default_sec?: number | null;
+  default_duration_min?: number | null;
+}
+
+/** The merged span a symptom tap just joined. Computed by the server, never
+ *  stored: two taps about one flare are one flare, and the toast has to be able
+ *  to say "until 20:00" instead of "logged". */
+export interface Episode {
+  started_at_utc: number;
+  ends_at_utc: number;
+  duration_min: number;
+  /** How many symptom rows make up this one flare. */
+  logs: number;
+  /** True when the length that keeps the flare open was the preset's default
+   *  rather than a tapped number, so the copy says `~4 h` not `4 h`. */
+  duration_assumed: boolean;
+  /** True when a flare was *already* running at the moment of this tap: the
+   *  symptom did not start now, it continued. */
+  continuing: boolean;
+  /** The rows this tap extended, i.e. `logs - 1`. */
+  continued_logs: number;
 }
 
 export interface CreatedLog {
   id: string;
   event_type: EventType;
   status: string;
+  /** Symptoms only: the episode this log joined or started. */
+  episode?: Episode;
+}
+
+/** GET /logs/symptoms/active: the flares still running, in expiry order. */
+export interface ActiveSymptom {
+  symptom_id: string;
+  name: string;
+  started_at_utc: number;
+  ends_at_utc: number;
+  minutes_left: number;
+  logs: number;
+  duration_assumed: boolean;
+}
+
+/** One button on the one-tap bar, in tap order. `severity` and `duration_min`
+ *  are the numbers that one tap applies, and only a symptom button can carry
+ *  them; the row also reports the state of the preset behind it. */
+export interface QuickAddItem {
+  id: string;
+  event_type: EventType;
+  definition_id: string;
+  position: number;
+  severity: number | null;
+  duration_min: number | null;
+  definition_name: string | null;
+  /** True when the preset was archived: the button stays so un-archiving brings
+   *  it back, and the editor says why tapping it does nothing. */
+  definition_archived: boolean;
+}
+
+/** The bar as the editor sends it: position is the index in this list, so an
+ *  add, a remove and a reorder are all one call. */
+export interface QuickAddDraft {
+  event_type: EventType;
+  definition_id: string;
+  severity?: number | null;
+  duration_min?: number | null;
 }
 
 export interface TimelineItem {
@@ -117,6 +179,9 @@ export interface TimelineItem {
   /** 1 when this severity is the drawer's default rather than a chosen number.
    *  History labels it, and an average that mixes the two is honest about it. */
   severity_default: number | null;
+  /** The same disclosure for the episode length: 1 when `duration_min` is the
+   *  preset's usual length (or the backfilled 4 h), not a number anybody tapped. */
+  duration_default: number | null;
 }
 
 export interface TimelinePage {
@@ -137,6 +202,15 @@ export interface SummaryDaily {
   /** The average over rows where the number was actually chosen. */
   avg_chosen_severity: number | null;
   severity_defaults: number;
+  /** Flares running on this local day, after merging overlapping taps. Two taps
+   *  about one flare count once here, however many times it was logged. */
+  symptom_episodes: number;
+  /** Minutes of symptom this person was living through on this local day, clipped
+   *  at local midnight. A 20-minute twinge and a 6-hour flare are the same
+   *  `symptoms` count and different days. */
+  symptom_minutes: number;
+  /** Symptom rows on this day whose length was assumed rather than answered. */
+  duration_assumed: number;
   logged: boolean;
 }
 
@@ -164,6 +238,12 @@ export interface Summary {
     avg_effort: number | null;
     /** Symptom rows whose severity was the drawer's default, not a chosen number. */
     severity_defaults: number;
+    /** Flares, not taps, in this window; the hours they add up to; and how many of
+     *  those lengths were the preset's guess. A diary where 30 taps merged into 8
+     *  flares is thinner than one with 30 flares, so both numbers are printed. */
+    symptom_episodes: number;
+    symptom_minutes: number;
+    duration_assumed: number;
   };
   daily: SummaryDaily[];
   adherence: Adherence;
@@ -234,6 +314,14 @@ export interface Finding {
   gate: string;
   avg_severity: number | null;
   default_severity_hits: number;
+  /** Symptom *rows* inside the scored windows, against `hits`, which counts the
+   *  flares they merged into. The card prints both so a reader can see that a
+   *  flare tapped three times was counted once. */
+  window_logs: number;
+  /** Sessions taken while this symptom was already running: not a hit, and not
+   *  hidden. It is also the honest reason to distrust the pair — doing the squat
+   *  *because* the back hurt is an adaptation, not a cause. */
+  already_active_sessions: number;
 }
 
 export interface Coverage {
@@ -243,6 +331,9 @@ export interface Coverage {
   symptom_logs: number;
   exercise_logs: number;
   eligible_pairs: number;
+  /** Flares behind those rows, when the card has them: "15 entries" and "3 flares"
+   *  are both true and the card says so. */
+  symptom_episodes: number | null;
 }
 
 export interface GateCount {
@@ -264,8 +355,26 @@ export interface Associations {
   skipped_sessions: number;
   days_covered: number;
   findings: Finding[];
+  /** Rows vs flares over the whole range: "24 taps merged into 9 flares" is the
+   *  number that tells a reader the maths did not count their logging habits as
+   *  evidence. */
+  symptom_logs: number;
+  episode_count: number;
   /** Why refused pairs were refused, counted. The honest version of "no data". */
   gates: GateCount[];
+}
+
+/** Which severity the trend card may print as "typical", decided once on the
+ *  server. `blended` and `chosen_only` are the same question with a different
+ *  answer: when most 5s were the drawer's default, the app's own number must not
+ *  become this person's typical severity. */
+export type SeverityLabel = "chosen" | "blended" | "chosen_only" | "all_assumed" | "none";
+
+export interface SeverityDisplay {
+  value: number | null;
+  label: SeverityLabel;
+  logs: number;
+  defaults: number;
 }
 
 export interface SymptomTrend {
@@ -274,9 +383,26 @@ export interface SymptomTrend {
   baseline_days: number;
   generated_at_utc: number;
   daily: SummaryDaily[];
-  baseline: { avg_severity: number | null; logs_per_day: number | null; days: number };
-  recent: { avg_severity: number | null; logs_per_day: number | null; days: number };
+  baseline: {
+    avg_severity: number | null;
+    logs_per_day: number | null;
+    episodes_per_day: number | null;
+    minutes_per_day: number | null;
+    days: number;
+  };
+  recent: {
+    avg_severity: number | null;
+    logs_per_day: number | null;
+    episodes_per_day: number | null;
+    minutes_per_day: number | null;
+    days: number;
+  };
   severity_defaults: number;
+  /** How many of this symptom's entries have a length the app assumed rather than
+   *  a number somebody gave. A trend in hours is only as good as that count, so the
+   *  card prints it next to the hours. */
+  duration_assumed: number;
+  severity: SeverityDisplay;
   adherence: {
     days_covered: number;
     days_with_any_log: number;

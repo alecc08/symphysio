@@ -12,6 +12,13 @@ import { DAY, HOUR, MINUTE, formatters } from "./time";
 
 export type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
+/** The product's fallback episode length, in minutes. The server owns this number
+ *  (`app/episodes.py`) and is the one that writes it; this copy exists only so the
+ *  UI can say "usually ~4 h" before it knows what the preset thinks. A preset with
+ *  its own `default_duration_min` always wins, and the row records which happened.
+ */
+export const FALLBACK_EPISODE_MINUTES = 240;
+
 /** "just now", "12 min", "3 h", "22 avr." — the same ladder in either language. */
 export function relativeLabel(
   atUtc: number,
@@ -53,6 +60,31 @@ export interface MetricRow {
   severity: number | null;
   intensity: number | null;
   severity_default?: number | null;
+  duration_default?: number | null;
+}
+
+/** An episode length in words: `50 min`, `4 h`, `1 h 20 min`.
+ *
+ *  `assumed` puts a `~` in front of it and nothing else: when the length is the
+ *  preset's usual duration rather than a number somebody tapped, the copy must not
+ *  read as a measurement. The tilde is the same in both languages, so it is not a
+ *  translation — it is the difference between an answer and a guess.
+ */
+export function durationLabel(minutes: number, t: Translate, assumed = false): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const body =
+    hours === 0
+      ? t("duration.minShort", { count: minutes })
+      : rest === 0
+        ? t("duration.hourShort", { count: hours })
+        : t("duration.hourMinShort", { hours, minutes: rest });
+  return assumed ? `~${body}` : body;
+}
+
+/** "until 18:00" — where a running flare ends, on this device's clock. */
+export function untilLabel(endsAtUtc: number, t: Translate, tag: string): string {
+  return t("flare.until", { time: formatters(tag).clock(endsAtUtc) });
 }
 
 /** One line describing what a log entry recorded, in the reader's language. */
@@ -69,7 +101,18 @@ export function describeMetric(item: MetricRow, t: Translate): string {
     parts.push(t("metric.sets", { count: item.sets_done }));
   }
   if (item.duration_sec != null) parts.push(t("metric.seconds", { count: item.duration_sec }));
-  if (item.duration_min != null) parts.push(t("metric.minutes", { count: item.duration_min }));
+  if (item.event_type === "symptom" && item.duration_min != null) {
+    // A symptom row is an interval, and the wording says whose number it is: the
+    // `~` marks a length the app assumed (the preset's usual duration, or the 4 h
+    // the pre-episode diary was backfilled with).
+    parts.push(
+      item.duration_default === 1
+        ? t("metric.forAssumed", { length: durationLabel(item.duration_min, t, true) })
+        : t("metric.for", { length: durationLabel(item.duration_min, t) }),
+    );
+  } else if (item.duration_min != null) {
+    parts.push(t("metric.minutes", { count: item.duration_min }));
+  }
   if (item.event_type === "symptom" && item.severity != null) {
     parts.push(
       item.severity_default === 1

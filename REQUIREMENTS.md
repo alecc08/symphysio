@@ -418,3 +418,47 @@ symphysio/
 1. **Phase 1 — Core MVP:** Initialize repo, SQLite `001_init.sql` migration, Argon2id cookie auth, seeded default exercises/symptoms, React PWA Home Grid with 2-tap logging, Undo toast, and custom SVG/CSS animations.
 2. **Phase 2 — Daily Utility:** Unified History timeline with inline edit/delete, Catalog manager (add/reorder/archive custom exercises and symptoms), retroactive timestamp chips, and CSV/JSON export.
 3. **Phase 3 — Insights & Polish:** Frequency/severity time-series charts, automated lag-correlation cards (*"Neck stiffness appeared 4 times within 3 to 6 hours of Wall Angels"*), optional WebAuthn Passkeys, and automated SQLite daily backups (`sqlite3 .backup`).
+
+---
+
+## 10. Amendment — 2026-11-29: durations and one-tap logging
+
+The product owner changed the shape of a symptom entry and asked for fewer taps.
+Both are recorded here because they contradict §3 and §5 as originally written.
+
+**A symptom log is based on how long it lasts.** Logging a symptom at 14:00 means
+*"I am hurting now, and this probably runs for the next 4 hours"*, so every
+symptom row carries a duration and 4 hours is the default when nobody says one.
+
+- Each symptom preset may hold its own `default_duration_min`; a preset with no
+  opinion leaves it `NULL` and the product's 240 minutes applies.
+- The length is always known, but it is **not always measured**: rows written
+  from a default are stamped `duration_default = 1`, and no card, toast or export
+  may print those hours as if somebody measured them. A history edit that sends a
+  length clears the flag.
+- Overlapping entries for one symptom are **one episode**, merged at read time —
+  re-tapping a symptom that is still running extends it. Nothing is stored for
+  episodes, so nothing can go stale.
+- Analytics therefore report flares and hours beside taps: `symptom_episodes`,
+  `symptom_minutes`, `duration_assumed`. The entry count stays, because both
+  numbers are true and a reader needs both.
+- Pre-existing entries were backfilled to 4 hours, stamped as assumed. This is
+  the one place the repo's no-backfill rule bends, on the product owner's
+  request, and the flag is what keeps it honest.
+
+**One tap must be enough for the everyday entry.** A customisable strip of up to
+**12** buttons sits above the four tiles; each button logs immediately with the
+severity and length configured on it.
+
+- The bar is one horizontal row, any mix of symptom / exercise / context buttons,
+  edited in one sheet and saved with one `PUT`.
+- The numbers on a button count as **chosen** — they were typed once while
+  configuring it — so a one-tap entry is not flagged as defaulted. A button with
+  no configured length falls through to the preset's usual duration and stays
+  flagged as assumed.
+- The button prints the numbers it stands in for, because "one tap" is only
+  honest if it says what the tap is claiming.
+- Archiving a preset keeps its button, flagged, so un-archiving brings it back.
+
+See [docs/EPISODES_PLAN.md](docs/EPISODES_PLAN.md) for the decisions behind this
+and [docs/API.md](docs/API.md) for the contract.

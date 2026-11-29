@@ -1,4 +1,10 @@
-"""Quick logging, retroactive timestamps, the unified timeline and Undo."""
+"""Quick logging, retroactive timestamps, the unified timeline and Undo.
+
+The symptom half of that is duration-aware now: a log carries how long the
+symptom was running, and every test below checks *who* supplied that number —
+the person, the preset, or the app's 4-hour fallback — because the UI has to be
+able to say which of the three it is printing.
+"""
 
 from __future__ import annotations
 
@@ -166,3 +172,151 @@ def test_logging_against_unknown_or_archived_definition(client: TestClient) -> N
         headers=_h(client),
     )
     assert archived.status_code == 409
+
+
+# -- symptom episodes: the length, and who supplied it ----------------------
+
+
+def _log(client: TestClient, **body: object) -> dict[str, Any]:
+    response = client.post("/api/v1/logs/symptoms", json=body, headers=_h(client))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_a_symptom_log_gets_the_presets_length(client: TestClient) -> None:
+    """A symptom log is an interval now, and a blank length is not left blank.
+
+    The three sources of the number have to stay distinguishable: the preset's
+    usual length and the product's 4 h fallback are both *assumptions*, and the
+    row says so; a typed number is an answer.
+    """
+    register(client)
+    heaviness = _first(client, "symptoms")
+    assert heaviness["default_duration_min"] == 240  # seeded per preset
+
+    assumed = _log(client, symptom_id=heaviness["id"], severity=6, occurred_at_utc=NOW)
+    assert assumed["episode"]["duration_min"] == 240
+    assert assumed["episode"]["duration_assumed"] is True
+    item = client.get("/api/v1/timeline").json()["items"][0]
+    assert item["duration_min"] == 240 and item["duration_default"] == 1
+
+    short = client.post(
+        "/api/v1/catalog/symptoms",
+        json={"name": "Night Leak", "default_region": "bladder", "default_duration_min": 10},
+        headers=_h(client),
+    ).json()
+    assert short["default_duration_min"] == 10
+    quick = _log(client, symptom_id=short["id"], severity=3, occurred_at_utc=NOW)
+    assert quick["episode"]["duration_min"] == 10
+    assert quick["episode"]["duration_assumed"] is True
+
+    answered = _log(
+        client,
+        symptom_id=heaviness["id"],
+        severity=6,
+        duration_min=90,
+        occurred_at_utc=NOW - 12 * 3_600,
+    )
+    assert answered["episode"]["duration_min"] == 90
+    assert answered["episode"]["duration_assumed"] is False
+    row = next(
+        entry
+        for entry in client.get("/api/v1/timeline").json()["items"]
+        if entry["id"] == answered["id"]
+    )
+    assert row["duration_min"] == 90 and row["duration_default"] == 0
+
+
+def test_tapping_a_running_flare_extends_it(client: TestClient) -> None:
+    """"Still hurting" is one flare with two logs, not two flares.
+
+    The write answers with the episode it just made, because that is the only way
+    the toast can say *until 20:00* instead of *logged*.
+    """
+    register(client)
+    symptom = _first(client, "symptoms")
+    start = NOW - 12 * 3_600
+    first = _log(
+        client, symptom_id=symptom["id"], severity=5, duration_min=240, occurred_at_utc=start
+    )
+    assert first["episode"]["continuing"] is False
+
+    again = _log(
+        client,
+        symptom_id=symptom["id"],
+        severity=6,
+        duration_min=240,
+        occurred_at_utc=start + 5_400,
+    )
+    episode = again["episode"]
+    assert episode["continuing"] is True
+    assert episode["logs"] == 2 and episode["continued_logs"] == 1
+    assert episode["started_at_utc"] == start
+    assert episode["duration_min"] == 330  # 12:00 through 17:30, one span
+
+    later = _log(
+        client,
+        symptom_id=symptom["id"],
+        severity=4,
+        duration_min=240,
+        occurred_at_utc=start + 8 * 3_600,
+    )
+    assert later["episode"]["continuing"] is False
+    assert later["episode"]["logs"] == 1
+
+
+def test_the_active_list_reports_the_flare_still_running(client: TestClient) -> None:
+    """The "still hurting" state, and the minute it stops being true."""
+    register(client)
+    symptom = _first(client, "symptoms")
+    logged = _log(client, symptom_id=symptom["id"], severity=5)
+    created = client.get("/api/v1/timeline").json()["items"][0]
+    assert created["id"] == logged["id"]
+
+    active = client.get("/api/v1/logs/symptoms/active").json()
+    assert len(active) == 1
+    flare = active[0]
+    assert flare["symptom_id"] == symptom["id"] and flare["name"] == symptom["name"]
+    assert flare["logs"] == 1 and flare["duration_assumed"] is True
+    assert 230 <= flare["minutes_left"] <= 240
+
+    # The expiry minute is not "still hurting", and an archived preset stops
+    # being announced even while its span is open.
+    assert client.get(
+        "/api/v1/logs/symptoms/active", params={"at": flare["ends_at_utc"]}
+    ).json() == []
+    client.patch(
+        f"/api/v1/catalog/symptoms/{symptom['id']}",
+        json={"is_archived": True},
+        headers=_h(client),
+    )
+    assert client.get("/api/v1/logs/symptoms/active").json() == []
+
+
+def test_an_edit_makes_an_assumed_length_measured(client: TestClient) -> None:
+    """A PATCH is an answer, so the flag clears for the field that was edited.
+
+    Editing one number must not launder the other: fixing the length leaves a
+    severity nobody chose still marked as the drawer's default.
+    """
+    register(client)
+    symptom = _first(client, "symptoms")
+    log_id = _log(
+        client,
+        symptom_id=symptom["id"],
+        severity=5,
+        severity_default=True,
+        occurred_at_utc=NOW,
+    )["id"]
+    patched = client.patch(
+        f"/api/v1/logs/symptom/{log_id}", json={"duration_min": 45}, headers=_h(client)
+    ).json()
+    assert patched["duration_min"] == 45 and patched["duration_default"] == 0
+    assert patched["severity_default"] == 1
+
+    length = client.patch(
+        f"/api/v1/logs/symptom/{log_id}",
+        json={"severity": 8},
+        headers=_h(client),
+    ).json()
+    assert length["severity_default"] == 0 and length["duration_default"] == 0

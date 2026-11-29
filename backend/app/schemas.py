@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .i18n import normalize as normalize_locale
 from .profiles import DEFAULT_PROFILE, PROFILES
@@ -32,6 +32,10 @@ Severity = Annotated[int, Field(ge=1, le=10)]
 Pain = Annotated[int, Field(ge=0, le=10)]
 Count = Annotated[int, Field(ge=0, le=10_000)]
 Seconds = Annotated[int, Field(ge=0, le=86_400)]
+# A symptom's episode length, in minutes. 0 is a legitimate answer ("it was a
+# moment"), and the ceiling is ~69 days, which is what `episodes.scan_window`
+# relies on when it decides which rows an episode can possibly join.
+DurationMin = Annotated[int, Field(ge=0, le=100_000)]
 
 
 class StrictModel(BaseModel):
@@ -250,6 +254,10 @@ class ExerciseDefinitionUpdate(StrictModel):
 class SymptomDefinitionCreate(StrictModel):
     name: Name
     default_region: Region | None = None
+    # "How long this symptom usually runs", so a one-tap log can state a length
+    # nobody had to type. Null means "no opinion on this preset": the instance
+    # default (240 min) applies, and the row says the length was assumed.
+    default_duration_min: DurationMin | None = None
     icon_key: IconKey = "symptom"
     sort_order: int | None = None
 
@@ -257,6 +265,7 @@ class SymptomDefinitionCreate(StrictModel):
 class SymptomDefinitionUpdate(StrictModel):
     name: Name | None = None
     default_region: Region | None = None
+    default_duration_min: DurationMin | None = None
     icon_key: IconKey | None = None
     is_archived: bool | None = None
     sort_order: int | None = None
@@ -313,13 +322,18 @@ class SymptomLogCreate(_LogShared):
     # how it is averaged; it lets the UI and the insights say "this 5 was the
     # default" instead of presenting an unchosen number as a measurement.
     severity_default: bool = False
-    duration_min: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    # The episode length. Omit it and the server uses the preset's usual length
+    # (or 240 min), flagged as assumed — a symptom log always has a duration now,
+    # so "no duration" and "nobody said" are the same request, and both are
+    # recorded as the app guessing rather than the person answering.
+    duration_min: DurationMin | None = None
+    duration_default: bool = False
 
 
 class SymptomLogUpdate(StrictModel):
     body_region: Region | None = None
     severity: Severity | None = None
-    duration_min: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    duration_min: DurationMin | None = None
     note: Note | None = None
     occurred_at_utc: Annotated[int, Field(ge=MIN_EPOCH)] | None = None
 
@@ -339,6 +353,65 @@ class LogOut(StrictModel):
     id: str
     event_type: EventType
     status: str = "created"
+
+
+# -- the one-tap bar -------------------------------------------------------
+
+# How many buttons the strip holds. Past a dozen it stops being "one tap" and
+# becomes a scroll, which is the thing the bar exists to avoid; the picker in
+# Settings says so rather than silently truncating.
+QUICK_ADD_LIMIT = 12
+
+
+class QuickAddItem(StrictModel):
+    """One button: the preset it logs, and the defaults that one tap applies."""
+
+    event_type: EventType
+    definition_id: Annotated[str, Field(min_length=1, max_length=36)]
+    # A symptom button may carry its own severity and length; nothing else may.
+    # A severity sitting on a trigger button is not something this app measures,
+    # and storing one would put a number on a row no screen can explain.
+    severity: Severity | None = None
+    duration_min: DurationMin | None = None
+
+    @model_validator(mode="after")
+    def _numbers_belong_to_symptoms(self) -> QuickAddItem:
+        if self.event_type != "symptom" and (
+            self.severity is not None or self.duration_min is not None
+        ):
+            raise ValueError(
+                "only a symptom button can carry a severity or a length; an "
+                "exercise uses its preset's dose and a context takes neither"
+            )
+        return self
+
+
+class QuickAddReplace(StrictModel):
+    """The whole bar, in tap order. A button's position is its index here, so a
+    reorder, an add and a remove are the same one-call operation."""
+
+    items: list[QuickAddItem] = Field(default_factory=list, max_length=QUICK_ADD_LIMIT)
+
+    @model_validator(mode="after")
+    def _one_button_per_preset(self) -> QuickAddReplace:
+        keys = {(item.event_type, item.definition_id) for item in self.items}
+        if len(keys) != len(self.items):
+            raise ValueError("the same preset appears on the bar twice")
+        return self
+
+
+class ActiveSymptomOut(StrictModel):
+    """A flare that is still running, as the Log screen is told about it."""
+
+    symptom_id: str
+    name: str
+    started_at_utc: int
+    ends_at_utc: int
+    minutes_left: int
+    logs: int
+    #: True when the length that keeps this flare open was the app's default
+    #: rather than a tapped number — which is why the copy says `~1 h left`.
+    duration_assumed: bool
 
 
 # -- plan events -----------------------------------------------------------

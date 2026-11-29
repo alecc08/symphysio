@@ -47,21 +47,23 @@ SUGGESTED_EXERCISES: tuple[tuple[str, str, int | None, int | None, int | None], 
     ("Stair Step-Ups", "hips", 2, 10, None),
 )
 
-SUGGESTED_SYMPTOMS: tuple[tuple[str, str], ...] = (
-    ("Postpartum Bleeding", "lower_belly"),
-    ("Pressure / Bulge", "pelvic_floor"),
-    ("Incomplete Bladder Emptying", "bladder"),
-    ("Constipation", "bowel"),
-    ("Hemorrhoid Pain", "bowel"),
-    ("Numbness / Tingling", "perineum"),
-    ("Neck & Shoulder Pain", "neck"),
-    ("Wrist & Thumb Pain", "wrist"),
-    ("Knee Pain", "knee"),
-    ("Headache", "head"),
-    ("Fatigue", "whole_body"),
-    ("Breastfeeding Discomfort", "chest"),
-    ("Swelling", "legs"),
-    ("Hip Pinching", "hips"),
+# symptoms: name, region, usual episode length in minutes — the same shape as a
+# profile's rows, so a one-tap suggestion carries the same honest default.
+SUGGESTED_SYMPTOMS: tuple[tuple[str, str, int], ...] = (
+    ("Postpartum Bleeding", "lower_belly", 480),
+    ("Pressure / Bulge", "pelvic_floor", 240),
+    ("Incomplete Bladder Emptying", "bladder", 60),
+    ("Constipation", "bowel", 720),
+    ("Hemorrhoid Pain", "bowel", 360),
+    ("Numbness / Tingling", "perineum", 60),
+    ("Neck & Shoulder Pain", "neck", 240),
+    ("Wrist & Thumb Pain", "wrist", 240),
+    ("Knee Pain", "knee", 360),
+    ("Headache", "head", 300),
+    ("Fatigue", "whole_body", 720),
+    ("Breastfeeding Discomfort", "chest", 120),
+    ("Swelling", "legs", 480),
+    ("Hip Pinching", "hips", 180),
 )
 
 SUGGESTED_CONTEXTS: tuple[tuple[str, str], ...] = (
@@ -113,12 +115,12 @@ async def seed_catalog(
         ],
     )
     await db.executemany(
-        "INSERT INTO symptom_definitions (id, user_id, name, default_region, sort_order,"
-        " profile_key)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO symptom_definitions (id, user_id, name, default_region,"
+        " default_duration_min, sort_order, profile_key)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         [
-            (new_id(), user_id, localized(text), region, index, profile.key)
-            for index, (text, region) in enumerate(profile.symptoms)
+            (new_id(), user_id, localized(text), region, duration, index, profile.key)
+            for index, (text, region, duration) in enumerate(profile.symptoms)
         ],
     )
     await db.executemany(
@@ -160,8 +162,12 @@ def suggestions(
         ]
     if kind == "symptoms":
         return [
-            {"name": name_for(name, locale), "default_region": region}
-            for name, region in SUGGESTED_SYMPTOMS
+            {
+                "name": name_for(name, locale),
+                "default_region": region,
+                "default_duration_min": duration,
+            }
+            for name, region, duration in SUGGESTED_SYMPTOMS
             if name.casefold() not in taken and name_for(name, locale).casefold() not in taken
         ]
     return [

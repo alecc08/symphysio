@@ -25,8 +25,12 @@ from dataclasses import dataclass
 
 # (name, body_region, default_sets, default_reps, default_sec)
 ExerciseRow = tuple[str, str, int | None, int | None, int | None]
-# (name, default_region)
-SymptomRow = tuple[str, str]
+# (name, default_region, default_duration_min) — the third field is how long this
+# symptom usually runs, because a symptom log is an episode now, not a moment.
+# Written per symptom rather than left to the 240-minute fallback: a urine leak
+# and a girdle-flare day are not the same shape of thing, and seeding ten
+# symptoms that all default to 4 h would throw away the difference.
+SymptomRow = tuple[str, str, int]
 # (category, name)
 ContextRow = tuple[str, str]
 # (label, min_hours, max_hours)
@@ -84,16 +88,16 @@ POSTNATAL_PELVIC = Profile(
         ("Wall Angels", "upper_back", 2, 10, None),
     ),
     symptoms=(
-        ("Heaviness / Dragging", "pelvic_floor"),
-        ("Urine Leak", "pelvic_floor"),
-        ("Urgency", "bladder"),
-        ("Gas or Bowel Leak", "bowel"),
-        ("Perineal Pain", "perineum"),
-        ("Scar Pain", "c_section_scar"),
-        ("Pelvic Girdle Pain", "si_joint"),
-        ("Low Back Pain", "lower_back"),
-        ("Pain with Sex", "pelvic_floor"),
-        ("Belly Domining", "lower_belly"),
+        ("Heaviness / Dragging", "pelvic_floor", 240),
+        ("Urine Leak", "pelvic_floor", 10),
+        ("Urgency", "bladder", 120),
+        ("Gas or Bowel Leak", "bowel", 15),
+        ("Perineal Pain", "perineum", 240),
+        ("Scar Pain", "c_section_scar", 240),
+        ("Pelvic Girdle Pain", "si_joint", 480),
+        ("Low Back Pain", "lower_back", 360),
+        ("Pain with Sex", "pelvic_floor", 60),
+        ("Belly Domining", "lower_belly", 30),
     ),
     contexts=(
         ("relief", "Ice Pack"),
@@ -144,16 +148,16 @@ BLADDER_BOWEL = Profile(
         ("Bowel Posture Reset", "bowel", 2, 5, 30),
     ),
     symptoms=(
-        ("Urine Leak", "bladder"),
-        ("Urgency", "bladder"),
-        ("Frequency", "bladder"),
-        ("Night Urination", "bladder"),
-        ("Incomplete Emptying", "bladder"),
-        ("Gas or Bowel Leak", "bowel"),
-        ("Constipation", "bowel"),
-        ("Straining", "bowel"),
-        ("Leak Before Reaching the Toilet", "bladder"),
-        ("Pressure / Bulge", "pelvic_floor"),
+        ("Urine Leak", "bladder", 10),
+        ("Urgency", "bladder", 120),
+        ("Frequency", "bladder", 240),
+        ("Night Urination", "bladder", 60),
+        ("Incomplete Emptying", "bladder", 60),
+        ("Gas or Bowel Leak", "bowel", 15),
+        ("Constipation", "bowel", 720),
+        ("Straining", "bowel", 20),
+        ("Leak Before Reaching the Toilet", "bladder", 10),
+        ("Pressure / Bulge", "pelvic_floor", 240),
     ),
     contexts=(
         ("relief", "Pad or Guard"),
@@ -201,16 +205,16 @@ LOW_BACK_GIRDLE = Profile(
         ("Hip Flexor Stretch", "hip_flexors", 3, None, 30),
     ),
     symptoms=(
-        ("Low Back Pain", "lower_back"),
-        ("SI / Girdle Pain", "si_joint"),
-        ("Buttock Pain", "hips"),
-        ("Leg Numbness or Tingling", "leg"),
-        ("Morning Stiffness", "lower_back"),
-        ("Spasm", "lower_back"),
-        ("Numb Thigh", "leg"),
-        ("Pain Rolling Over in Bed", "si_joint"),
-        ("Pain Standing on One Leg", "hips"),
-        ("Soreness After Standing", "lower_back"),
+        ("Low Back Pain", "lower_back", 360),
+        ("SI / Girdle Pain", "si_joint", 480),
+        ("Buttock Pain", "hips", 300),
+        ("Leg Numbness or Tingling", "leg", 60),
+        ("Morning Stiffness", "lower_back", 120),
+        ("Spasm", "lower_back", 30),
+        ("Numb Thigh", "leg", 60),
+        ("Pain Rolling Over in Bed", "si_joint", 30),
+        ("Pain Standing on One Leg", "hips", 60),
+        ("Soreness After Standing", "lower_back", 480),
     ),
     contexts=(
         ("relief", "Heat Pack"),
@@ -258,16 +262,16 @@ SHOULDER_NECK = Profile(
         ("Shoulder Blade Setting", "shoulder", 2, 10, 10),
     ),
     symptoms=(
-        ("Shoulder Pain", "shoulder"),
-        ("Neck Stiffness", "neck"),
-        ("Trapezius Ache", "neck"),
-        ("Headache", "head"),
-        ("Numbness or Tingling in the Arm", "arm"),
-        ("Pain Lifting the Arm", "shoulder"),
-        ("Night Pain Lying on the Side", "shoulder"),
-        ("Pinching Reaching Up", "shoulder"),
-        ("Upper Back Soreness", "upper_back"),
-        ("Weak Grip Feeling", "arm"),
+        ("Shoulder Pain", "shoulder", 360),
+        ("Neck Stiffness", "neck", 240),
+        ("Trapezius Ache", "neck", 240),
+        ("Headache", "head", 300),
+        ("Numbness or Tingling in the Arm", "arm", 45),
+        ("Pain Lifting the Arm", "shoulder", 60),
+        ("Night Pain Lying on the Side", "shoulder", 120),
+        ("Pinching Reaching Up", "shoulder", 30),
+        ("Upper Back Soreness", "upper_back", 360),
+        ("Weak Grip Feeling", "arm", 60),
     ),
     contexts=(
         ("relief", "Heat Pack"),
@@ -315,16 +319,16 @@ HIP_KNEE = Profile(
         ("Adductor Squeeze", "hips", 3, 12, 5),
     ),
     symptoms=(
-        ("Hip Pinching", "hips"),
-        ("Outer Hip Pain", "hips"),
-        ("Knee Pain", "knee"),
-        ("Kneecap Pain on Stairs", "knee"),
-        ("IT Band Pain", "leg"),
-        ("Tendon Pain", "hips"),
-        ("Swelling", "knee"),
-        ("Stiffness After Rest", "hips"),
-        ("Giving-Way Feeling", "knee"),
-        ("Pain After Running", "leg"),
+        ("Hip Pinching", "hips", 180),
+        ("Outer Hip Pain", "hips", 360),
+        ("Knee Pain", "knee", 360),
+        ("Kneecap Pain on Stairs", "knee", 120),
+        ("IT Band Pain", "leg", 480),
+        ("Tendon Pain", "hips", 720),
+        ("Swelling", "knee", 720),
+        ("Stiffness After Rest", "hips", 90),
+        ("Giving-Way Feeling", "knee", 15),
+        ("Pain After Running", "leg", 480),
     ),
     contexts=(
         ("relief", "Ice Pack"),

@@ -164,6 +164,21 @@ export function InsightsPage() {
         </p>
       ) : null}
 
+      {/* The symptom count above is entries. These are the two numbers that say what
+          the diary actually contains: how many flares those entries merged into, and
+          how many hours of symptom they add up to. */}
+      {totals && totals.symptom_episodes > 0 ? (
+        <p className="mt-1.5 text-xs text-faint">
+          {t("insights.flaresHours", {
+            flares: totals.symptom_episodes,
+            hours: Math.round((totals.symptom_minutes / 60) * 10) / 10,
+          })}
+          {totals.duration_assumed > 0
+            ? ` ${t("insights.durationAssumed", { count: totals.duration_assumed })}`
+            : ""}
+        </p>
+      ) : null}
+
       <Card title={t("card.adherence")} hint={t("card.wholeWeeks")}>
         {summary && summary.coverage.state === "none" ? (
           <p className="text-sm text-muted">{t("insights.nothingInRange", { days: days })}</p>

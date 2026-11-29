@@ -27,6 +27,11 @@ class Coverage:
     symptom_logs: int
     exercise_logs: int
     eligible_pairs: int
+    #: Flares, not taps, when the caller has them. The gate stays on the row count
+    #: — that is what "have you been logging" measures — but a card that says
+    #: "15 symptom entries" while 15 taps merged into 3 flares is overstating the
+    #: diary out loud, so the second number travels with the first.
+    symptom_episodes: int | None = None
 
     @property
     def association_allowed(self) -> bool:
@@ -40,6 +45,7 @@ class Coverage:
             "symptom_logs": self.symptom_logs,
             "exercise_logs": self.exercise_logs,
             "eligible_pairs": self.eligible_pairs,
+            "symptom_episodes": self.symptom_episodes,
         }
 
 
@@ -52,6 +58,7 @@ def coverage(
     eligible_pairs: int,
     context_logs: int = 0,
     pairs_required: bool = True,
+    symptom_episodes: int | None = None,
 ) -> Coverage:
     """One verdict for every card, from the counts the card actually has.
 
@@ -77,6 +84,7 @@ def coverage(
         symptom_logs=symptom_logs,
         exercise_logs=exercise_logs,
         eligible_pairs=eligible_pairs,
+        symptom_episodes=symptom_episodes,
     )
 
 

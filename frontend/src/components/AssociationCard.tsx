@@ -44,6 +44,24 @@ function FindingRow({ finding, windowLabel }: { finding: Finding; windowLabel: s
           {t("assoc.defaultSeverity", { count: finding.default_severity_hits })}
         </p>
       ) : null}
+
+      {/* Two numbers the ratio hides. `window_logs` is the entries those flares
+          were logged with — a flare tapped three times is still one hit, and the
+          card says so rather than letting the diary's habits look like evidence. */}
+      {finding.window_logs > finding.hits ? (
+        <p className="mt-1 text-xs text-faint">
+          {t("assoc.rowsBehind", { logs: finding.window_logs, flares: finding.hits })}
+        </p>
+      ) : null}
+
+      {/* The confounder, printed instead of hidden: sessions taken while this
+          symptom was already running. Doing the squat *because* the back hurts is
+          an adaptation, and a card that never mentions it invites the other reading. */}
+      {finding.already_active_sessions > 0 ? (
+        <p className="mt-1 text-xs text-faint">
+          {t("assoc.alreadyActive", { count: finding.already_active_sessions })}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -139,6 +157,9 @@ export function AssociationCard({
             : ""}
           {data.skipped_sessions > 0
             ? ` ${t("assoc.skipped", { count: data.skipped_sessions })}`
+            : ""}
+          {data.symptom_logs > data.episode_count
+            ? ` ${t("assoc.episodes", { logs: data.symptom_logs, episodes: data.episode_count })}`
             : ""}
         </p>
       ) : null}

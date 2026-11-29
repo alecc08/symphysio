@@ -20,6 +20,7 @@ export const en = {
   "common.save": "Save",
   "common.delete": "Delete",
   "common.add": "Add",
+  "common.cancel": "Cancel",
   "common.reps": "reps",
   "common.unknown": "Unknown",
 
@@ -115,6 +116,33 @@ export const en = {
   "duration.oneHour": "1h",
   "duration.halfDay": "half day",
   "duration.allDay": "all day",
+  // A symptom log is a span, not a moment, so every symptom entry needs a length.
+  // `usual` is the honest label for "no number picked": the app then writes the
+  // symptom's own usual duration and records that nobody chose it.
+  "duration.usual": "usual",
+  "duration.usualFor": "usual ({length})",
+  "duration.assumedNote": "No length picked, so the entry says {length} — and says it was assumed, not measured.",
+  "duration.assumedPreset": "No length picked: this symptom usually runs {length}, and the entry says that was assumed, not measured.",
+  // The drawer asks for a length before a symptom is chosen, so it cannot promise
+  // one number: each preset carries its own usual length and says so on its tile.
+  "duration.assumedDrawer": "No length picked: the tapped symptom's usual length applies — its tile says which — or {length} when it has none. Either way the entry says the length was assumed.",
+  "duration.editAssumed": "This entry currently claims {length}, which was assumed. Tap the length that fits.",
+  "duration.editStored": "This entry says {length}. Tap a different length to correct it.",
+  "duration.minShort": "{count} min",
+  "duration.minShort_one": "{count} min",
+  "duration.hourShort": "{count} h",
+  "duration.hourShort_one": "{count} h",
+  "duration.hourMinShort": "{hours} h {minutes} min",
+  // A flare that has not ended yet: the app's best guess at when it stops, so the
+  // Log screen can say “still hurting” instead of treating every tap as new.
+  "flare.title": "Still hurting",
+  "flare.until": "until {time}",
+  "flare.taps": "{count} taps",
+  "flare.taps_one": "{count} tap",
+  "quick.flareUntil": "hurting until {time}",
+  "quick.flareStill": "still hurting, now until {time}",
+  "metric.for": "for {length}",
+  "metric.forAssumed": "for ~{length}",
   "sheet.close": "Close",
   "sheet.closeDrawer": "Close drawer",
   "toast.undo": "Undo",
@@ -160,7 +188,7 @@ export const en = {
   "tile.symptoms": "Symptoms",
   "tile.relief": "Relief / Meds",
   "tile.triggers": "Triggers",
-  "log.hintBefore": "One tap opens the drawer, the next tap saves it. Late entry? Use the",
+  "log.hintBefore": "A bar button saves in one tap; a tile opens the drawer, and its next tap saves. Late entry? Use the",
   "log.hintChips": "-1h / -3h",
   "log.hintAfter": "chips so the correlation maths stays honest.",
   // -- the quick-log drawer --------------------------------------------------
@@ -193,6 +221,30 @@ export const en = {
   "quick.suggestions": "Or tap a suggestion",
   "quick.presetOwnership": "Presets are yours — add, remove and reorder them here or in Settings. Removed presets keep their history.",
   "quick.painDuring": "Pain during",
+  // -- the one-tap bar -------------------------------------------------------
+  // The point of the strip is one tap, so the small print says which numbers that
+  // tap is standing in for. A button's severity and length were chosen once, in the
+  // editor, and the entry is written as chosen — unless the button left them unset.
+  "quickAdd.title": "One tap",
+  "quickAdd.edit": "Customise",
+  "quickAdd.empty": "Nothing on the one-tap bar yet — Customise adds your usual symptom or exercise, and it logs the moment you tap it.",
+  "quickAdd.missingPreset": "Removed preset",
+  "quickAdd.archived": "This preset is archived",
+  "quickAdd.severityDefault": "severity 5 (default)",
+  "quickAdd.usesPresetDose": "the preset's usual dose",
+  "quickAdd.contextTap": "logs it as it happened",
+  "quickAdd.saveFailed": "Could not save the bar — try again",
+  "quickAdd.editorTitle": "Your one-tap bar",
+  "quickAdd.editorNote": "Each button logs in one tap, with the numbers you set here. Order is the order you tap.",
+  "quickAdd.noneYet": "Empty bar. Add a preset below.",
+  "quickAdd.addPreset": "Add a preset",
+  "quickAdd.removeAria": "Take {name} off the bar",
+  "quickAdd.moveUp": "Move {name} earlier",
+  "quickAdd.moveDown": "Move {name} later",
+  "quickAdd.limit": "Up to {count} buttons. Anything you tap without looking belongs here; the rest stays on the tiles.",
+  "quickAdd.limitReached": "The bar is full — take one off to add another.",
+  "quickAdd.severityUnsetNote": "No number set, so a tap records 5 and marks it as the default, not your answer.",
+  "quickAdd.severityChosenNote": "A tap records this number as your answer — set once here, not picked again each time.",
   // -- charts ----------------------------------------------------------------
   "charts.totalPeak": "{total} total · peak {max}/day",
   "charts.severityEmpty": "Log a few symptoms to see the severity trend.",
@@ -230,6 +282,21 @@ export const en = {
   "trend.skipped": ", logged as skipped on {count} sessions",
   "trend.adherenceWhy": ". A trend is only a trend if the programme happened — that is why this line is here.",
   "trend.defaultsNote": "{count} of these entries used the default severity rather than a chosen number.",
+  // Flares and hours beside the taps. Two taps about one sore back are one flare,
+  // and a 20-minute twinge and a 6-hour flare are both one entry: the entry count
+  // alone reads a diary wrong.
+  "trend.flaresPerDay": "flares/day, first days",
+  "trend.flaresPerDaySince": "flares/day, since",
+  "trend.hoursPerDay": "hours/day, first days",
+  "trend.hoursPerDaySince": "hours/day, since",
+  "trend.hoursUnit": " h",
+  "trend.durationAssumed": "{count} of these entries have a length the app assumed, not one you gave — the hours above depend on that.",
+  // Which severity the averages above may be called. Decided on the server, said here.
+  "trend.severity.chosen": "Every severity above is a number you chose.",
+  "trend.severity.blended": "Some entries above kept the drawer's default severity; the averages mix those with the numbers you chose.",
+  "trend.severity.chosenOnly": "Most entries above kept the default severity, so the averages use only the numbers you chose — the app's own 5s are left out.",
+  "trend.severity.allAssumed": "No entry had a chosen severity: every number above is the drawer's default, not an answer.",
+  "trend.severity.none": "No severity recorded for this symptom yet.",
   "trend.tooFew": "Too few entries in this window for the comparison above to mean much.",
   // -- insights page ---------------------------------------------------------
   "insights.title": "Insights",
@@ -243,6 +310,8 @@ export const en = {
   "stat.avgSev": "Avg sev",
   "stat.streak": "Streak",
   "insights.defaultsMix": "{count} of those symptom entries used the default severity, not a chosen one — the average mixes both.",
+  "insights.flaresHours": "Those entries are {flares} flares, {hours} h of symptom in total.",
+  "insights.durationAssumed": "{count} of them have an assumed length, so the hours depend on that.",
   "card.adherence": "Keeping the programme",
   "card.wholeWeeks": "whole weeks",
   "insights.nothingInRange": "Nothing logged in these {days} days yet.",
@@ -278,6 +347,9 @@ export const en = {
   "assoc.ratioTimes": "{hits} of {windows}",
   "assoc.timesEnd": "times.",
   "assoc.defaultSeverity": "{count} of those symptom entries used the default severity, not a chosen one.",
+  "assoc.rowsBehind": "{logs} entries sit behind those {flares} flares — a flare logged more than once is counted once.",
+  "assoc.alreadyActive": "{count} of those sessions happened while this symptom was already running — doing it because it hurt is an adaptation, not a cause.",
+  "assoc.episodes": "{logs} symptom entries merged into {episodes} flares.",
   "verdict.worthALook": "worth a look",
   "verdict.looksLikeChance": "looks like chance",
   "verdict.nothingFound": "nothing found",
@@ -337,6 +409,8 @@ export const en = {
   "catalog.setsTimes": "sets ×",
   "catalog.defaultSetsAria": "Default sets",
   "catalog.defaultRepsAria": "Default reps",
+  "catalog.usualLengthAria": "Usual length of this symptom",
+  "catalog.usualLengthNone": "no usual length",
   "catalog.suggested": "Suggested — tap to add",
   // -- reset link page -------------------------------------------------------
   "reset.title": "Choose a new password",

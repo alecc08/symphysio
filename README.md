@@ -27,7 +27,8 @@ which exercise this symptom tends to follow, and how long after.*
 ## Why the "click and log" discipline
 
 Pain tracking dies when logging takes effort, and lag analysis dies when the
-timestamps are wrong. So every surface is one or two taps, every write is
+timestamps are wrong. So every surface is one or two taps — and the things you
+log every day live on a one-tap strip you configure once — every write is
 immediately reversible with a 5-second Undo, and every quick-log drawer carries a
 `Now / -15m / -1h / -3h / Custom` strip so a late entry still lands at the right
 time. Nothing is ever soft-deleted silently; definitions are archived instead of
@@ -152,7 +153,8 @@ GitHub Actions runs all of the above on every push and pull request, plus:
 
 | Area | Detail |
 | --- | --- |
-| **Log** | Four tiles (Physio, Symptoms, Relief/Meds, Triggers). Tap tile → tap preset → saved. Optional dose/effort/pain/severity/duration and retroactive time. |
+| **Log** | A one-tap strip above four tiles (Physio, Symptoms, Relief/Meds, Triggers). A strip button logs immediately with the severity and length configured on it — up to 12 of them, yours to choose. A tile is: tap tile → tap preset → saved, with optional dose/effort/pain/severity/duration and retroactive time. |
+| **Symptom durations** | A symptom entry is a span, not a moment: logging at 14:00 means *"hurting now, probably for the next 4 hours"*. Each preset has its own usual length; anything the app assumed is stamped and labelled assumed, everywhere — History, Insights, the CSV. Overlapping entries are one flare, so the cards report flares and hours beside taps, and re-tapping a running symptom extends it instead of starting a new one. |
 | **History** | Unified chronological feed with filters, inline edit (severity, note, time) and delete with Undo. Plan events (appointments, programme changes, medication) ride in the same feed. |
 | **Insights** | Counts and streak, gap-filled daily bars, whole-week adherence, one symptom against its own first two weeks, hour-of-day distribution, top presets, and a "what follows a session?" card that compares each exercise against matched control windows and says one of four fixed words about it. Charts are hand-built from divs, no chart dependency. |
 | **Settings** | Catalog manager (add / rename / reorder / remove / restore, plus a suggested-preset pool), CSV and JSON export, sign out one or all devices. |

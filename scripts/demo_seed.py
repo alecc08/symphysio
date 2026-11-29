@@ -137,6 +137,39 @@ post("/logs/exercises", "exercise", "Glute Bridge", at(1, 8, 0),
 post("/logs/symptoms", "symptom", "Urine Leak", at(0, 9, 20),
      severity=5, severity_default=True)
 
+# The one-tap bar and a flare that is open *right now*, so a fresh install shows
+# both surfaces instead of an empty strip. The bar carries its own numbers — that
+# is what makes one tap enough — except Low Back Pain, which deliberately leaves
+# the length unset to show the preset's usual duration taking over, flagged as
+# assumed. The open flare is Low Back Pain rather than Heaviness / Dragging: the
+# latter is the demo's one genuine association, and an extra onset would move it.
+BAR = [
+    ("symptom", "Heaviness / Dragging", 5, 120),
+    ("exercise", "Pelvic Floor Lifts", None, None),
+    ("context", "Heat Pack", None, None),
+    ("symptom", "Low Back Pain", 6, None),
+]
+response = client.put(
+    "/catalog/quick-add",
+    json={
+        "items": [
+            {
+                "event_type": kind,
+                "definition_id": ids[name],
+                **({"severity": severity} if severity is not None else {}),
+                **({"duration_min": minutes} if minutes is not None else {}),
+            }
+            for kind, name, severity, minutes in BAR
+        ]
+    },
+    headers={"X-CSRF-Token": csrf},
+)
+assert response.status_code == 200, response.text
+
+post("/logs/symptoms", "symptom", "Low Back Pain",
+     int((now - timedelta(minutes=90)).timestamp()),
+     severity=6, body_region="lower back", duration_min=240)
+
 for path in ("/catalog/exercises", "/catalog/symptoms", "/catalog/contexts"):
     kind = path.split("/")[-1]
     print(f"{kind}: {len(client.get(path).json())} presets")

@@ -25,7 +25,8 @@ users ──┬── sessions
         ├── email_verifications
         ├── exercise_definitions ──┐
         ├── symptom_definitions  ──┼── exercise_logs / symptom_logs / context_logs
-        └── context_definitions  ──┘
+        ├── context_definitions  ──┘
+        └── quick_add_items ───────╯ (the one-tap bar: kind + definition_id + position)
                      v_unified_timeline (VIEW over the three log tables)
 ```
 
@@ -142,6 +143,37 @@ CREATE UNIQUE INDEX uq_ex_def_name ON exercise_definitions(user_id, name COLLATE
 - `icon_key` exists on definitions but the UI ignores it: the icon comes from the
   event kind, so a renamed preset never needs an icon.
 
+## The one-tap bar
+
+```sql
+CREATE TABLE quick_add_items (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_type    TEXT NOT NULL CHECK (event_type IN ('exercise', 'symptom', 'context')),
+  definition_id TEXT NOT NULL,
+  position      INTEGER NOT NULL,
+  severity      INTEGER CHECK (severity BETWEEN 1 AND 10),
+  duration_min  INTEGER CHECK (duration_min BETWEEN 0 AND 100000)
+);
+CREATE INDEX idx_quick_add_user ON quick_add_items(user_id, position);
+CREATE UNIQUE INDEX uq_quick_add_def ON quick_add_items(user_id, event_type, definition_id);
+```
+
+- `definition_id` has **no foreign key**: it points into one of three definition
+  tables, polymorphically, keyed by `event_type`. SQLite has no conditional FK, so
+  the API validates `event_type` + `definition_id` + owner on every write and the
+  response re-reads the definition's name and archive state rather than copying
+  it. Definitions are archived, never deleted, so the id can never dangle.
+- One button per preset (`uq_quick_add_def`), at most 12 rows
+  (`schemas.QUICK_ADD_LIMIT`), `position` is the tap order. `PUT` replaces the
+  whole bar in one transaction — and validates every button before deleting any,
+  so a rejected bar leaves the old one exactly as it was.
+- `severity`/`duration_min` are only meaningful on a symptom button: they are the
+  numbers a single tap writes, and because they were typed once in the editor
+  they are recorded as **chosen** (`severity_default = 0`). A button that leaves
+  the length unset falls through to the preset's usual duration and stays flagged
+  as assumed.
+
 ## Ids and ordering
 
 Ids are **UUIDv7** (`app/ids.py`): time-ordered, so primary-key inserts stay
@@ -197,6 +229,28 @@ CREATE INDEX idx_email_verif_user ON email_verifications(user_id, purpose, expir
   yet; nothing writes `password_reset` today.
 - Rows are junk once consumed or expired. `main.py` calls `prune_verifications`
   at startup, which deletes every used row and every row past its expiry.
+
+### A symptom row is an interval, and an episode is not a row
+
+`symptom_logs.duration_min` is the span the entry claims, and
+`duration_default` says whose number it is: `1` when the app wrote it (the
+symptom's `default_duration_min`, else the product's 240), `0` when somebody
+gave it. `PATCH` clears the flag, because an edited length is a length somebody
+gave. This is the same disclosure `severity_default` makes, one column over.
+
+**Episodes are computed, never stored.** There is no `episode_id`: overlapping
+intervals for one symptom merge at read time (`app/episodes.py`), so re-tapping
+a running symptom extends the same flare and no counter can drift out of sync
+with the rows. The cost is that every reader does the merge — which is why the
+module is imported by the log response, the History feed, the burden totals and
+the association maths, rather than each of them writing its own overlap loop.
+`duration_min = 0` is a point in time: it is never "still hurting".
+
+`005_symptom_episodes_and_quick_add.sql` backfilled every pre-existing symptom
+row to 240 minutes and stamped `duration_default = 1`, so an old diary can be
+charted in hours without pretending anybody measured it. A row with
+`duration_min IS NULL` should not exist after 005; if one is written by hand,
+the maths treats it as a point, not as a 4-hour claim.
 
 ## Migrations
 

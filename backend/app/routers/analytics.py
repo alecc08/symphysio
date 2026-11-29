@@ -20,11 +20,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from ..db import Database
 from ..deps import AuthedUser, LocaleDep, get_db, get_settings
+from ..episodes import episodes_for
 from ..i18n import t
 from ..ids import now_utc
 from ..insights.association import Window, analyse
 from ..insights.events import Event, load_events
-from ..insights.rollup import adherence, series
+from ..insights.rollup import adherence, series, severity_display
 from ..insights.sufficiency import coverage, eligible_pair_count
 from ..profiles import PROFILES
 from ..settings import Settings
@@ -127,6 +128,11 @@ async def _totals(db: Database, user_id: str, since: int) -> dict[str, Any]:
         "avg_symptom_severity": None,
         "worst_symptom_severity": None,
         "avg_effort": None,
+        # Filled in by the caller from the merged episodes, but always present:
+        # a client should never have to guess whether a missing key means zero.
+        "symptom_episodes": 0,
+        "symptom_minutes": 0,
+        "duration_assumed": 0,
     }
     names = {"exercise": "exercises", "symptom": "symptoms", "context": "contexts"}
     for row in rows:
@@ -214,6 +220,11 @@ async def summary(
         reference_offset_min=offset,
     )
     counts = _per_definition(events)
+    # Episodes, not taps: how many flares this window actually contains, how many
+    # hours of symptom they add up to, and how many of those lengths were the
+    # preset's guess rather than an answer. `symptoms` in the same block stays the
+    # row count, because a physio reading the export needs both numbers.
+    spans = episodes_for(events)
     gate = coverage(
         symptom_logs=sum(1 for event in events if event.kind == "symptom"),
         exercise_logs=sum(1 for event in events if event.kind == "exercise"),
@@ -223,12 +234,19 @@ async def summary(
         eligible_pairs=eligible_pair_count(
             counts["exercise"] + counts["context"], counts["symptom"]
         ),
+        symptom_episodes=len(spans),
+    )
+    totals = await _totals(db, user["id"], since)
+    totals["symptom_episodes"] = len(spans)
+    totals["symptom_minutes"] = sum(span.duration_min for span in spans)
+    totals["duration_assumed"] = sum(
+        1 for event in events if event.kind == "symptom" and event.duration_default
     )
     return {
         "days": days,
         "since_utc": since,
         "generated_at_utc": now_utc(),
-        "totals": await _totals(db, user["id"], since),
+        "totals": totals,
         "daily": [point.as_dict() for point in points],
         "adherence": adherence(points),
         "coverage": gate.as_dict(),
@@ -290,6 +308,7 @@ async def associations(
         eligible_pairs=eligible_pair_count(
             counts["exercise"] + counts["context"], counts["symptom"]
         ),
+        symptom_episodes=len(episodes_for(events)),
     )
     shown = analysis.findings if gate.association_allowed else []
     return {
@@ -305,6 +324,11 @@ async def associations(
         "pairs_shown": len(shown),
         "skipped_sessions": analysis.skipped_sessions,
         "days_covered": analysis.days_covered,
+        # Rows vs flares, printed on the card: "24 taps merged into 9 flares" is
+        # the number that tells a reader the maths did not count their logging
+        # habits as evidence.
+        "symptom_logs": analysis.symptom_logs,
+        "episode_count": analysis.episode_count,
         # Why refused pairs were refused, so the card can say the real reason.
         "gates": analysis.gates,
         "findings": [item.as_dict() for item in shown],
@@ -413,6 +437,7 @@ async def symptom_trend(
         days_requested=days,
         eligible_pairs=0,
         pairs_required=False,
+        symptom_episodes=len(episodes_for(scoped)),
     )
     return {
         "definition": {
@@ -427,14 +452,25 @@ async def symptom_trend(
         "baseline": {
             "avg_severity": _mean(head, "avg_symptom_severity"),
             "logs_per_day": _mean(head, "symptoms"),
+            "episodes_per_day": _mean(head, "symptom_episodes"),
+            "minutes_per_day": _mean(head, "symptom_minutes"),
             "days": len(head),
         },
         "recent": {
             "avg_severity": _mean(tail, "avg_symptom_severity"),
             "logs_per_day": _mean(tail, "symptoms"),
+            "episodes_per_day": _mean(tail, "symptom_episodes"),
+            "minutes_per_day": _mean(tail, "symptom_minutes"),
             "days": len(tail),
         },
         "severity_defaults": sum(point.severity_defaults for point in points),
+        # The headline severity and its label, decided once in the rollup module so
+        # the card cannot quietly print the app's own 5s as this person's typical
+        # severity. `avg_severity` above stays the plain blend for the chart line.
+        "severity": severity_display(scoped),
+        # How much of this symptom's timeline has an assumed length. A trend in
+        # hours is only as good as that number, and the card says it out loud.
+        "duration_assumed": sum(point.duration_assumed for point in points),
         "adherence": adherence(points),
         "plan_events": plans,
         "coverage": gate.as_dict(),

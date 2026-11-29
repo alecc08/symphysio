@@ -272,6 +272,7 @@ MESSAGES: dict[str, dict[str, str]] = {
     "csv.reps_done": {EN: "reps_done", FR: "répétitions_faites"},
     "csv.duration_sec": {EN: "duration_sec", FR: "durée_sec"},
     "csv.duration_min": {EN: "duration_min", FR: "durée_min"},
+    "csv.duration_default": {EN: "duration_default", FR: "durée_présumée"},
     "csv.severity": {EN: "severity", FR: "gravité"},
     "csv.pain_during": {EN: "pain_during", FR: "douleur_pendant"},
     "csv.intensity": {EN: "intensity", FR: "intensité"},
