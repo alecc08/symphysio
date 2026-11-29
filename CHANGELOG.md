@@ -8,7 +8,7 @@ The version of record is the [`VERSION`](VERSION) file — see
 [docs/RELEASES.md](docs/RELEASES.md) for how a release is cut and what the
 numbers mean here.
 
-## [Unreleased]
+## [0.4.0] - 2026-11-29
 
 A symptom entry stopped being a moment and became a span, and the everyday entry
 got down to one tap. Both come with the same disclosure the app already makes
@@ -74,6 +74,18 @@ somebody measured.
 - **A history edit can correct an assumed length.** `PATCH /logs/symptoms/{id}`
   with `duration_min` clears `duration_default`: an edited length is a length
   somebody gave.
+
+### Notes
+
+- Migration 005 is additive (`ADD COLUMN`, one new table, two indexes) plus the
+  one backfill the Breaking section owns. No new environment variable, and no
+  required change to a deploy's compose file.
+- Episodes are never stored, so there is no episode state to migrate or to go
+  stale after a rollback: pull the 0.3.0 image and the migrated columns are
+  simply unused, while the database itself cannot be reverted
+  ([docs/RELEASES.md](docs/RELEASES.md)).
+- The number of assumed lengths is checkable on any install:
+  `SELECT COUNT(*) FROM symptom_logs WHERE duration_default = 1;`
 
 ## [0.3.0] - 2026-11-24
 
@@ -413,7 +425,8 @@ symptoms, in one container with one SQLite file and no third-party services.
 - Dependabot for npm, pip, Docker and Actions, with `uv.lock` verified on every
   PR.
 
-[Unreleased]: https://github.com/alecc08/symphysio/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/alecc08/symphysio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/alecc08/symphysio/releases/tag/v0.4.0
 [0.3.0]: https://github.com/alecc08/symphysio/releases/tag/v0.3.0
 [0.2.0]: https://github.com/alecc08/symphysio/releases/tag/v0.2.0
 [0.1.3]: https://github.com/alecc08/symphysio/releases/tag/v0.1.3
